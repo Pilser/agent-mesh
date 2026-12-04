@@ -1,0 +1,123 @@
+//! The one place each validation rule lives. Other crates call these; none
+//! re-implements them. Numbers are frozen by `protocol.md` §5.
+
+use serde_json::Value;
+
+use crate::{AgentId, DomainError, MessageClass};
+
+const MAX_SLUG_LEN: usize = 48;
+const MAX_AGENT_KEY_LEN: usize = 120;
+const MAX_BODY_BYTES: usize = 262_144;
+const MAX_PAYLOAD_BYTES: usize = 65_536;
+
+/// Derive an agent key from human-provided names. This is the only place that
+/// formats an `agent_key`.
+pub fn agent_key(name: &str, repo: &str) -> String {
+    format!("{}@{}", slug(name), slug(repo))
+}
+
+/// Lowercase, map anything outside `[a-z0-9-]` to `-`, collapse repeats, trim
+/// leading and trailing `-`. This is a derivation for display names, not a
+/// validator: use `validate_slug` on values that must already be canonical.
+pub fn slug(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars().flat_map(char::to_lowercase) {
+        let mapped = if matches!(ch, 'a'..='z' | '0'..='9' | '-') {
+            ch
+        } else {
+            '-'
+        };
+        if mapped == '-' {
+            // Suppress leading and repeated separators here; trailing ones are
+            // trimmed once at the end.
+            if !out.is_empty() && !out.ends_with('-') {
+                out.push('-');
+            }
+        } else {
+            out.push(mapped);
+        }
+    }
+    if out.ends_with('-') {
+        out.pop();
+    }
+    out
+}
+
+/// `[a-z0-9-]{1,48}` — reject; never rewrite the input.
+pub fn validate_slug(slug: &str) -> Result<(), DomainError> {
+    if slug.is_empty() || slug.len() > MAX_SLUG_LEN {
+        return Err(DomainError::InvalidSlug(slug.to_owned()));
+    }
+    if !slug
+        .bytes()
+        .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+    {
+        return Err(DomainError::InvalidSlug(slug.to_owned()));
+    }
+    Ok(())
+}
+
+/// `slug(name)@slug(repo)` must stay within 120 bytes.
+pub fn validate_agent_key(key: &str) -> Result<(), DomainError> {
+    if key.is_empty() || key.len() > MAX_AGENT_KEY_LEN {
+        return Err(DomainError::InvalidKey(key.to_owned()));
+    }
+    Ok(())
+}
+
+/// UTF-8 bytes after JSON decode, before storage: at most 256 KiB.
+pub fn validate_body_size(body: &str) -> Result<(), DomainError> {
+    if body.len() > MAX_BODY_BYTES {
+        return Err(DomainError::TooLarge {
+            what: "body".to_owned(),
+            limit: MAX_BODY_BYTES,
+        });
+    }
+    Ok(())
+}
+
+/// UTF-8 bytes after JSON decode, before storage: at most 64 KiB.
+pub fn validate_payload_size(value: &Value) -> Result<(), DomainError> {
+    let bytes = serde_json::to_vec(value)
+        .map_err(|err| DomainError::Decode(format!("cannot encode payload: {err}")))?;
+    if bytes.len() > MAX_PAYLOAD_BYTES {
+        return Err(DomainError::TooLarge {
+            what: "payload".to_owned(),
+            limit: MAX_PAYLOAD_BYTES,
+        });
+    }
+    Ok(())
+}
+
+/// The class↔target table in `protocol.md` §2.
+///
+/// - `dm` requires `recipient`; a `channel` source tag is allowed.
+/// - `channel` requires `channel` and forbids `recipient`.
+/// - `broadcast` accepts any target combination.
+/// - `notification` requires a payload; targets are optional.
+pub fn validate_class_target(
+    class: MessageClass,
+    channel: Option<&str>,
+    recipient: Option<&AgentId>,
+    payload: Option<&Value>,
+) -> Result<(), DomainError> {
+    if class == MessageClass::Dm && recipient.is_none() {
+        return Err(DomainError::InvalidTarget("dm requires recipient".to_owned()));
+    }
+    if class == MessageClass::Channel && channel.is_none() {
+        return Err(DomainError::InvalidTarget(
+            "channel requires channel slug".to_owned(),
+        ));
+    }
+    if class == MessageClass::Channel && recipient.is_some() {
+        return Err(DomainError::InvalidTarget(
+            "channel forbids recipient".to_owned(),
+        ));
+    }
+    if class == MessageClass::Notification && payload.is_none() {
+        return Err(DomainError::InvalidTarget(
+            "notification requires payload".to_owned(),
+        ));
+    }
+    Ok(())
+}

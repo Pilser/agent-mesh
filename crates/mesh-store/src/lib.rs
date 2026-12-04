@@ -13,6 +13,7 @@ mod schema;
 
 pub use error::StoreError;
 pub use open::{DeliveryRow, MeshStore, MsgFilter, OpRow};
+pub use repo::identity::{ResolvedAgent, ResolvedAgentKind};
 
 #[cfg(test)]
 mod tests;

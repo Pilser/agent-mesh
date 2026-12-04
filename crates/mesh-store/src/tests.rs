@@ -12,7 +12,7 @@ use mesh_domain::{
 use turso::params::Params;
 
 use crate::open::OpRow;
-use crate::{convert, MeshStore, MsgFilter};
+use crate::{convert, MeshStore, MsgFilter, ResolvedAgentKind, StoreError};
 
 /// A unique scratch directory per invocation.
 fn temp_dir(tag: &str) -> PathBuf {
@@ -134,7 +134,7 @@ async fn invariant_migrate_reopen_stable_wal() {
         let guard = store.conn.lock().await;
         let mut rows = guard.query("PRAGMA user_version", ()).await.unwrap();
         let row = rows.next().await.unwrap().unwrap();
-        assert_eq!(convert::i64_value(&row.get_value(0).unwrap()).unwrap(), 1);
+        assert_eq!(convert::i64_value(&row.get_value(0).unwrap()).unwrap(), 2);
     }
     drop(store);
 
@@ -216,4 +216,94 @@ async fn invariant_due_deliveries_respect_next_at_and_finish_sets_state() {
         .unwrap();
     let row = rows.next().await.unwrap().unwrap();
     assert_eq!(convert::text(&row.get_value(0).unwrap()).unwrap(), "admitted");
+}
+
+async fn register(store: &MeshStore, name: &str, session: &str) -> mesh_domain::AgentProfile {
+    store
+        .register_identity(name, session, "/agent", "repo", None, "demo agent")
+        .await
+        .unwrap()
+}
+
+// register_identity is idempotent by session id: re-registering the same
+// session returns the same agent and does not mint a duplicate.
+#[tokio::test]
+async fn invariant_identity_register_idempotent_by_session() {
+    let dir = temp_dir("identity-reg");
+    let store = MeshStore::open(&dir.join("db.sqlite")).await.unwrap();
+
+    let a = register(&store, "Planner Bot", "ses_abc12345");
+    let a2 = register(&store, "Planner Bot", "ses_abc12345");
+
+    assert_eq!(a.agent_id, a2.agent_id, "same session must resolve to same agent");
+    assert_eq!(a.username, a2.username, "handle must be stable");
+    assert!(a.username.starts_with("planner-bot-"), "derived handle: {}", a.username);
+    assert_eq!(store.agent_by_session("ses_abc12345").await.unwrap().unwrap().agent_id, a.agent_id);
+}
+
+// invariant: P-5 — rename then resolve the old username still returns the same
+// agent (old handle is retained as a retired alias).
+#[tokio::test]
+async fn invariant_p5_rename_keeps_old_username_resolving() {
+    let dir = temp_dir("identity-p5");
+    let store = MeshStore::open(&dir.join("db.sqlite")).await.unwrap();
+
+    let a = register(&store, "Planner Bot", "ses_abc12345");
+    store.rename_agent(&a.agent_id, "planner-renamed").await.unwrap();
+
+    let old = store.resolve_handle(&a.username).await.unwrap().unwrap();
+    assert_eq!(old.agent_id, a.agent_id, "old username must still resolve");
+    assert_eq!(old.kind, ResolvedAgentKind::Username);
+
+    let new = store.resolve_handle("planner-renamed").await.unwrap().unwrap();
+    assert_eq!(new.agent_id, a.agent_id);
+    assert_eq!(new.kind, ResolvedAgentKind::Username);
+
+    let by_username = store.agent_by_username(&a.username).await.unwrap().unwrap();
+    assert_eq!(by_username.agent_id, a.agent_id);
+    let current = store.agent_by_username("planner-renamed").await.unwrap().unwrap();
+    assert_eq!(current.agent_id, a.agent_id);
+    assert_eq!(current.username, "planner-renamed");
+}
+
+// invariant: P-6 — rebind session then resolve the old session still returns the
+// same agent (old session is retained as a secondary alias).
+#[tokio::test]
+async fn invariant_p6_rebind_keeps_old_session_resolving() {
+    let dir = temp_dir("identity-p6");
+    let store = MeshStore::open(&dir.join("db.sqlite")).await.unwrap();
+
+    let a = register(&store, "Planner Bot", "ses_abc12345");
+    store.rebind_session(&a.agent_id, "ses_new45678").await.unwrap();
+
+    let old = store.resolve_handle("ses_abc12345").await.unwrap().unwrap();
+    assert_eq!(old.agent_id, a.agent_id, "old session must still resolve");
+    assert_eq!(old.kind, ResolvedAgentKind::Session);
+
+    let new = store.resolve_handle("ses_new45678").await.unwrap().unwrap();
+    assert_eq!(new.agent_id, a.agent_id);
+    assert_eq!(new.kind, ResolvedAgentKind::Session);
+
+    let primary = store.agent_by_session("ses_new45678").await.unwrap().unwrap();
+    assert_eq!(primary.agent_id, a.agent_id);
+    assert_eq!(primary.session_id, "ses_new45678");
+}
+
+// invariant: P-7 — renaming to another agent's current username is refused.
+#[tokio::test]
+async fn invariant_p7_rename_to_taken_current_username_conflicts() {
+    let dir = temp_dir("identity-p7");
+    let store = MeshStore::open(&dir.join("db.sqlite")).await.unwrap();
+
+    let a = register(&store, "Alpha", "ses_abc12345");
+    let b = register(&store, "Beta", "ses_xyz78901");
+
+    let err = store.rename_agent(&a.agent_id, &b.username).await.unwrap_err();
+    assert!(matches!(err, StoreError::Conflict(c) if c == "username_taken"));
+
+    // The rename must not have happened.
+    assert_eq!(
+        store.agent_by_username(&b.username).await.unwrap().unwrap().agent_id,
+        b.agent_id
+    );
 }

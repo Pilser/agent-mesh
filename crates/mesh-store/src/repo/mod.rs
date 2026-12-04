@@ -3,6 +3,7 @@
 pub mod agents;
 pub mod channels;
 pub mod deliveries;
+pub mod identity;
 pub mod messages;
 pub mod oplog;
 pub mod subscriptions;

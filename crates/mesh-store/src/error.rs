@@ -31,6 +31,10 @@ pub enum StoreError {
     /// A replication op named an entity or operation this version cannot apply.
     #[error("unsupported entity/op: {0}")]
     Unsupported(String),
+
+    /// A uniqueness/identity conflict (e.g. username or session already taken).
+    #[error("conflict: {0}")]
+    Conflict(String),
 }
 
 impl StoreError {

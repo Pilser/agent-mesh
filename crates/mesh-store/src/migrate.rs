@@ -24,13 +24,24 @@ async fn user_version(conn: &Connection) -> Result<i64, StoreError> {
     Ok(version)
 }
 
-/// Open-time migration. Forward-only: v1 creates everything; the same
-/// `CREATE TABLE IF NOT EXISTS` batch is replayed unconditionally afterwards
-/// as a crash heal, without bumping `user_version`.
+/// Open-time migration. Forward-only:
+///
+/// - `version < 1` runs v1 (everything `CREATE TABLE IF NOT EXISTS`), then
+///   falls through to v2 without prematurely bumping `user_version`.
+/// - `version < 2` runs v2 (the `ALTER TABLE` + alias tables), then sets
+///   `user_version = 2`.
+///
+/// After the versioned steps, the unconditional heal batch is replayed without
+/// bumping `user_version`.
 pub(crate) async fn migrate(conn: &Connection) -> Result<(), StoreError> {
     let version = user_version(conn).await?;
-    if version < schema::SCHEMA_VERSION {
+    if version < 1 {
         conn.execute_batch(schema::MIGRATION_V1)
+            .await
+            .map_err(StoreError::db)?;
+    }
+    if version < 2 {
+        conn.execute_batch(schema::MIGRATION_V2)
             .await
             .map_err(StoreError::db)?;
         let sql = format!("PRAGMA user_version = {}", schema::SCHEMA_VERSION);

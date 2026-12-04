@@ -19,6 +19,14 @@ pub struct SendRequest {
     pub payload: Option<Value>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub silent: bool,
+    /// The sender's OpenCode session id; the server resolves it to an agent and
+    /// stamps `sender` from it (api.md §2 identity on send).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_session: Option<String>,
+    /// Recipient form: agent_id, username, session id, or `all` (broadcast/
+    /// notification only). Resolved by the protocol §1 addressing table.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 impl SendRequest {
@@ -29,6 +37,8 @@ impl SendRequest {
         body: String,
         payload: Option<Value>,
         silent: bool,
+        from_session: Option<String>,
+        to: Option<String>,
     ) -> Self {
         Self {
             class,
@@ -37,6 +47,8 @@ impl SendRequest {
             body,
             payload,
             silent,
+            from_session,
+            to,
         }
     }
 
@@ -114,6 +126,92 @@ pub async fn send(client: &ApiClient, req: &SendRequest) -> Result<(), CliError>
     print_json(&v)
 }
 
+/// Register (or upsert) an agent under a session id. POSTs to `/api/identity`
+/// (registers on first sight) and prints the returned {agent_id, username,
+/// agent_key}.
+pub async fn register(
+    client: &ApiClient,
+    session: &str,
+    name: &str,
+    description: Option<&str>,
+    repo: Option<&str>,
+    directory: Option<&str>,
+    model: Option<&str>,
+) -> Result<(), CliError> {
+    let mut body = json!({ "session_id": session, "name": name });
+    if let Some(d) = description {
+        body["description"] = json!(d);
+    }
+    if let Some(r) = repo {
+        body["repo"] = json!(r);
+    }
+    if let Some(dir) = directory {
+        body["directory"] = json!(dir);
+    }
+    if let Some(m) = model {
+        body["model"] = json!(m);
+    }
+    let v = client.post("/api/identity", body).await?;
+    let agent_id = v.get("agent_id").cloned().unwrap_or(Value::Null);
+    let username = v.get("username").cloned().unwrap_or(Value::Null);
+    let agent_key = v.get("agent_key").cloned().unwrap_or(Value::Null);
+    print_json(&json!({
+        "agent_id": agent_id,
+        "username": username,
+        "agent_key": agent_key,
+    }))
+}
+
+/// Rename an agent (agent_id → new username). Old username becomes a retired
+/// alias (api.md §2).
+pub async fn rename(
+    client: &ApiClient,
+    agent_id: &str,
+    username: &str,
+) -> Result<(), CliError> {
+    let v = client
+        .post(
+            &format!("/api/agents/{agent_id}/username"),
+            json!({ "username": username }),
+        )
+        .await?;
+    print_json(&v)
+}
+
+/// Resolve a session id to its agent, then rename. Used when the caller only
+/// knows its session id (preferred over --agent).
+pub async fn rename_by_session(
+    client: &ApiClient,
+    session: &str,
+    username: &str,
+) -> Result<(), CliError> {
+    let ident = client
+        .post("/api/identity", json!({ "session_id": session }))
+        .await?;
+    let agent_id = ident.get("agent_id").and_then(|a| a.as_str()).ok_or_else(|| {
+        CliError::Msg(format!(
+            "identity for session {session} returned no agent_id"
+        ))
+    })?;
+    rename(client, agent_id, username).await
+}
+
+/// Resolve and print identity for a session (or the operator when omitted).
+pub async fn whoami(client: &ApiClient, session: Option<&str>) -> Result<(), CliError> {
+    let body = match session {
+        Some(s) => json!({ "session_id": s }),
+        None => json!({}),
+    };
+    let v = client.post("/api/identity", body).await?;
+    print_json(&v)
+}
+
+/// Resolve a handle (agent_id / username / session) to {agent_id, kind}.
+pub async fn resolve(client: &ApiClient, handle: &str) -> Result<(), CliError> {
+    let v = client.get(&format!("/api/resolve/{handle}")).await?;
+    print_json(&v)
+}
+
 pub async fn feed(client: &ApiClient, channel: Option<&str>) -> Result<(), CliError> {
     let path = match channel {
         Some(c) => format!("/api/messages?channel={c}"),
@@ -127,9 +225,44 @@ pub async fn feed(client: &ApiClient, channel: Option<&str>) -> Result<(), CliEr
 mod tests {
     use super::*;
 
-    // invariant: A-3 — the send body carries only client-supplied fields.
+    // invariant: A-3 — the send body carries only client-supplied fields; with
+    // from_session+to present, exactly those keys appear and never server-minted
+    // fields (id/sender/created_at/origin_node).
     #[test]
-    fn send_body_has_no_server_minted_fields() {
+    fn send_body_from_session_to_no_server_minted_fields() {
+        let req = SendRequest::new(
+            "dm".into(),
+            None,
+            None,
+            "hi".into(),
+            None,
+            false,
+            Some("ses_abc".into()),
+            Some("planner-3f2a".into()),
+        );
+        let obj = req.as_value().unwrap();
+        let obj = obj.as_object().unwrap();
+        for k in obj.keys() {
+            assert!(
+                ["class", "recipient", "channel", "body", "payload", "silent", "from_session", "to"]
+                    .contains(&k.as_str()),
+                "unexpected key {k}"
+            );
+            assert!(
+                !matches!(k.as_str(), "id" | "sender" | "created_at" | "origin_node"),
+                "server-minted field leaked: {k}"
+            );
+        }
+        assert_eq!(obj["class"], "dm");
+        assert_eq!(obj["from_session"], "ses_abc");
+        assert_eq!(obj["to"], "planner-3f2a");
+        assert_eq!(obj["body"], "hi");
+        // silent:false is omitted; the server defaults to wake (silent=false).
+        assert!(obj.get("silent").is_none());
+    }
+
+    #[test]
+    fn send_body_omits_absent_from_session_and_to() {
         let req = SendRequest::new(
             "dm".into(),
             Some("ag_1".into()),
@@ -137,18 +270,13 @@ mod tests {
             "hi".into(),
             None,
             false,
+            None,
+            None,
         );
-        let v = req.as_value().unwrap();
-        let obj = v.as_object().unwrap();
-        for k in obj.keys() {
-            assert!(["class", "recipient", "channel", "body", "payload", "silent"]
-                .contains(&k.as_str()));
-        }
-        assert_eq!(obj["class"], "dm");
+        let obj = req.as_value().unwrap();
+        assert!(obj.get("from_session").is_none());
+        assert!(obj.get("to").is_none());
         assert_eq!(obj["recipient"], "ag_1");
-        assert_eq!(obj["body"], "hi");
-        // silent:false is omitted; the server defaults to wake (silent=false).
-        assert!(obj.get("silent").is_none());
     }
 
     #[test]
@@ -160,6 +288,8 @@ mod tests {
             "hello".into(),
             Some(json!({"prio": 1})),
             true,
+            None,
+            None,
         );
         let v = req.as_value().unwrap();
         assert_eq!(v["class"], "channel");

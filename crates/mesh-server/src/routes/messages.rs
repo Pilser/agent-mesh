@@ -22,6 +22,10 @@ use crate::state::{AppState, OPERATOR_AGENT_ID};
 /// The client-supplied part of a send. Server-set fields (`id`, `sender`,
 /// `created_at`, `origin_node`) are simply not part of this shape, so any
 /// client value for them is ignored by serde (A-3).
+///
+/// CR-001 adds `from_session` (the sender's OpenCode session id) and `to`
+/// (an agent_id / username / session / `all`). `recipient`/`channel` remain
+/// accepted for the UI and older clients.
 #[derive(Deserialize)]
 struct SendBody {
     class: MessageClass,
@@ -32,10 +36,14 @@ struct SendBody {
     payload: Option<serde_json::Value>,
     #[serde(default)]
     silent: bool,
+    #[serde(default)]
+    from_session: Option<String>,
+    #[serde(default)]
+    to: Option<String>,
 }
 
 pub async fn send(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse {
-    let caller = caller_for(&req, state.as_ref()).await;
+    let fallback_caller = caller_for(&req, state.as_ref()).await;
     let body = match respond::collect_body(req).await {
         Ok(b) => b,
         Err(e) => return respond::refusal(StatusCode::UNPROCESSABLE_ENTITY, "invalid_body", e),
@@ -61,39 +69,89 @@ pub async fn send(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse 
             return respond::from_domain(e);
         }
     }
-    if let Err(e) = validate_class_target(
-        input.class,
-        input.channel.as_deref(),
-        input.recipient.as_ref(),
-        input.payload.as_ref(),
-    ) {
-        return respond::from_domain(e);
-    }
     if let Some(ch) = &input.channel {
         if let Err(e) = mesh_domain::validate_slug(ch) {
             return respond::from_domain(e);
         }
     }
+    // Class↔target rules. When `to` supplies the target, it satisfies the
+    // `dm` recipient requirement; the other rules are unchanged. `to` never
+    // targets a channel message (those fan out to subscribers via `channel`).
+    if input.to.is_some() && input.class != MessageClass::Dm {
+        if input.class == MessageClass::Channel {
+            return respond::refusal(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_target",
+                "channel messages target subscribers via 'channel', not 'to'".to_owned(),
+            );
+        }
+        if let Err(e) = validate_class_target(
+            input.class,
+            input.channel.as_deref(),
+            None,
+            input.payload.as_ref(),
+        ) {
+            return respond::from_domain(e);
+        }
+    } else if input.to.is_none() {
+        if let Err(e) = validate_class_target(
+            input.class,
+            input.channel.as_deref(),
+            input.recipient.as_ref(),
+            input.payload.as_ref(),
+        ) {
+            return respond::from_domain(e);
+        }
+    }
+
+    // Sender resolution (P-4): `from_session` proves the sender; the agent is
+    // resolved (and registered on first sight). A client-supplied `sender` is
+    // never read — the shape above has no such field.
+    let sender = if let Some(sid) = &input.from_session {
+        let agent = match state.store.agent_by_session(sid).await {
+            Some(a) => a,
+            None => match state
+                .store
+                .register_identity("agent", sid, "", "", None, "")
+                .await
+            {
+                Ok(a) => a,
+                Err(_) => return respond::internal(),
+            },
+        };
+        Sender {
+            agent_id: agent.agent_id.clone(),
+            agent_key: agent.agent_key.clone(),
+            node_id: agent.node_id.clone(),
+        }
+    } else {
+        // Fall back to X-Agent-Id / operator (UI + older clients).
+        Sender {
+            agent_id: fallback_caller.agent_id.clone(),
+            agent_key: fallback_caller.agent_key.clone(),
+            node_id: fallback_caller.node_id.clone(),
+        }
+    };
 
     // Resolve the recipient set (reads only). On any 4xx we return before the
     // first write.
-    let recipients = match resolve_recipients(&state, input.class, input.channel.as_deref(), input.recipient.clone()).await {
-        Ok(r) => r,
-        Err(r) => return r,
-    };
+    let (recipients, env_recipient) =
+        match resolve_targets(&state, input.class, input.channel.as_deref(), input.recipient.clone(), input.to.as_deref())
+            .await
+        {
+            Ok(r) => r,
+            Err(r) => return r,
+        };
 
-    // Server mints id/created_at/origin_node; sender is the caller's (A-3).
+    // Server mints id/created_at/origin_node; sender is always the resolved
+    // agent, never client-supplied (A-3, P-3/P-4).
     let now = Utc::now();
     let env = Envelope {
         id: MsgId::mint(),
         class: input.class,
         channel: input.channel,
-        recipient: input.recipient,
-        sender: Sender {
-            agent_id: caller.agent_id.clone(),
-            agent_key: caller.agent_key.clone(),
-            node_id: caller.node_id.clone(),
-        },
+        recipient: env_recipient,
+        sender,
         body: input.body,
         payload: input.payload,
         silent: input.silent,
@@ -128,14 +186,60 @@ pub async fn send(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse 
     respond::json_response(StatusCode::CREATED, &env)
 }
 
-/// Resolve the recipient `AgentId` set for a class. Read-only; every 4xx here
-/// happens before any write (A-4).
-async fn resolve_recipients(
+/// Whether `to=all` is allowed for a class (`protocol.md` §1): only broadcast
+/// and notification fan out to every agent.
+fn all_target_allowed(class: MessageClass) -> bool {
+    !matches!(class, MessageClass::Dm)
+}
+
+/// The frozen 404 for an unknown address, carrying an empty `didYouMean` list.
+fn not_found_handle(handle: &str) -> HttpResponse {
+    respond::json_response(
+        StatusCode::NOT_FOUND,
+        &serde_json::json!({
+            "error": {
+                "code": "not_found",
+                "message": format!("unknown address '{}'", handle),
+                "didYouMean": []
+            }
+        }),
+    )
+}
+
+/// Resolve the recipient `AgentId` set and the envelope `recipient` (the single
+/// resolved target) for a send. Read-only; every 4xx here happens before any
+/// write (A-4). When `to` is present it takes precedence over the legacy
+/// `recipient`/`channel` keys (CR-001).
+async fn resolve_targets(
     state: &Arc<AppState>,
     class: MessageClass,
     channel: Option<&str>,
     recipient: Option<AgentId>,
-) -> Result<Vec<AgentId>, HttpResponse> {
+    to: Option<&str>,
+) -> Result<(Vec<AgentId>, Option<AgentId>), HttpResponse> {
+    if let Some(target) = to {
+        if target == "all" {
+            if !all_target_allowed(class) {
+                return Err(respond::refusal(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "invalid_target",
+                    "to=all is not allowed for dm".to_owned(),
+                ));
+            }
+            return match state.store.list_agents().await {
+                Ok(agents) => Ok((agents.into_iter().map(|a| a.agent_id).collect(), None)),
+                Err(_) => Err(respond::internal()),
+            };
+        }
+        // Single handle: agent_id / username / session.
+        return match state.store.resolve_handle(target).await {
+            Ok(Some(r)) => Ok((vec![r.agent_id.clone()], Some(r.agent_id))),
+            Ok(None) => Err(not_found_handle(target)),
+            Err(_) => Err(respond::internal()),
+        };
+    }
+
+    // Legacy recipient/channel path (UI + older clients).
     match class {
         MessageClass::Dm => {
             let r = match recipient {
@@ -149,7 +253,7 @@ async fn resolve_recipients(
                 }
             };
             match state.store.get_agent(&r).await {
-                Ok(Some(_)) => Ok(vec![r]),
+                Ok(Some(_)) => Ok((vec![r.clone()], Some(r))),
                 Ok(None) => Err(respond::not_found("recipient agent")),
                 Err(_) => Err(respond::internal()),
             }
@@ -170,6 +274,7 @@ async fn resolve_recipients(
                     .store
                     .subscribers(&ch.id.as_str())
                     .await
+                    .map(|v| (v, None))
                     .map_err(|_| respond::internal()),
                 Ok(None) => Err(respond::not_found(&format!("channel '{slug}'"))),
                 Err(_) => Err(respond::internal()),
@@ -179,11 +284,11 @@ async fn resolve_recipients(
             .store
             .list_agents()
             .await
-            .map(|a| a.into_iter().map(|x| x.agent_id).collect())
+            .map(|a| (a.into_iter().map(|x| x.agent_id).collect(), None))
             .map_err(|_| respond::internal()),
         MessageClass::Notification => {
             if let Some(r) = recipient {
-                return Ok(vec![r]);
+                return Ok((vec![r.clone()], Some(r)));
             }
             if let Some(slug) = channel {
                 match state.store.channel_by_slug(slug).await {
@@ -191,6 +296,7 @@ async fn resolve_recipients(
                         .store
                         .subscribers(&ch.id.as_str())
                         .await
+                        .map(|v| (v, None))
                         .map_err(|_| respond::internal()),
                     Ok(None) => Err(respond::not_found(&format!("channel '{slug}'"))),
                     Err(_) => Err(respond::internal()),
@@ -200,7 +306,7 @@ async fn resolve_recipients(
                     .store
                     .list_agents()
                     .await
-                    .map(|a| a.into_iter().map(|x| x.agent_id).collect())
+                    .map(|a| (a.into_iter().map(|x| x.agent_id).collect(), None))
                     .map_err(|_| respond::internal())
             }
         }
@@ -286,5 +392,34 @@ mod tests {
         assert_eq!(sb.class, MessageClass::Dm);
         assert_eq!(sb.body, "hi");
         assert_eq!(sb.recipient, Some(AgentId::new("ag_1")));
+    }
+
+    // invariant: P-4 — `from_session` is captured and proves the sender; a
+    // client-supplied `sender` is ignored (the shape has no such field, so
+    // serde drops it and the message still parses).
+    #[test]
+    fn sender_is_resolved_from_session_forged_sender_ignored() {
+        let j = r#"{
+            "class": "dm",
+            "from_session": "ses_abcd1234",
+            "to": "planner-3f2a",
+            "body": "hi",
+            "sender": { "agent_id": "hack" }
+        }"#;
+        let sb: SendBody = serde_json::from_str(j).unwrap();
+        assert_eq!(sb.from_session.as_deref(), Some("ses_abcd1234"));
+        assert_eq!(sb.to.as_deref(), Some("planner-3f2a"));
+        assert!(sb.recipient.is_none());
+        // Parsing succeeded despite the forged `sender`: it is not part of the
+        // accepted shape, so the server never reads it (P-3/P-4).
+    }
+
+    // invariant: CR-001 — `to=all` is rejected for `dm` (only broadcast and
+    // notification fan out to every agent).
+    #[test]
+    fn all_target_is_rejected_for_dm() {
+        assert!(!all_target_allowed(MessageClass::Dm));
+        assert!(all_target_allowed(MessageClass::Broadcast));
+        assert!(all_target_allowed(MessageClass::Notification));
     }
 }

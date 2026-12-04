@@ -161,6 +161,7 @@ pub(crate) fn agent(row: &Row) -> Result<AgentProfile, StoreError> {
     Ok(AgentProfile {
         agent_id: agent_id(&row.get_value(0).map_err(StoreError::db)?)?,
         agent_key: text(&row.get_value(1).map_err(StoreError::db)?)?,
+        username: text(&row.get_value(13).map_err(StoreError::db)?)?,
         node_id: node_id(&row.get_value(2).map_err(StoreError::db)?)?,
         session_id: text(&row.get_value(3).map_err(StoreError::db)?)?,
         directory: text(&row.get_value(4).map_err(StoreError::db)?)?,

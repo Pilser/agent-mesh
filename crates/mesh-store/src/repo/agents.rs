@@ -11,8 +11,8 @@ use crate::{convert, StoreError};
 pub(crate) const AGENT_UPSERT: &str = r#"
 INSERT INTO agents (agent_id, agent_key, node_id, session_id, directory, repo,
                     name, model, description, capabilities, status, last_seen,
-                    deleted, updated_at, updated_by)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, ?13, ?14)
+                    deleted, updated_at, updated_by, username)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, ?13, ?14, ?15)
 ON CONFLICT(agent_id) DO UPDATE SET
   agent_key = excluded.agent_key,
   node_id   = excluded.node_id,
@@ -26,14 +26,15 @@ ON CONFLICT(agent_id) DO UPDATE SET
   status     = excluded.status,
   last_seen  = excluded.last_seen,
   updated_at = excluded.updated_at,
-  updated_by = excluded.updated_by
+  updated_by = excluded.updated_by,
+  username   = excluded.username
 WHERE agents.updated_at < excluded.updated_at
    OR (agents.updated_at = excluded.updated_at AND agents.updated_by < excluded.updated_by)
 "#;
 
-const AGENT_SELECT: &str = r#"
+pub(crate) const AGENT_SELECT: &str = r#"
 SELECT agent_id, agent_key, node_id, session_id, directory, repo, name, model,
-       description, capabilities, status, last_seen, updated_at
+       description, capabilities, status, last_seen, updated_at, username
 FROM agents
 "#;
 
@@ -54,22 +55,33 @@ pub(crate) fn agent_params(p: &AgentProfile, node_id: &str) -> Vec<turso::Value>
         convert::ts(p.last_seen),
         convert::ts(p.updated_at),
         convert::txt(node_id),
+        convert::txt(&p.username),
     ]
 }
 
 impl MeshStore {
     /// Local agent upsert. Returns true only if the LWW guard wrote a row and
-    /// an op was logged.
+    /// an op was logged. Also upserts the agent's current username row
+    /// (`current=1`, idempotent) so synced agents carry their handle.
     pub async fn apply_local_agent(&self, p: &AgentProfile) -> Result<bool, StoreError> {
         let params = agent_params(p, self.node_id.as_str());
         let payload = serde_json::to_value(p)?;
-        apply_lww(
+        let changed = apply_lww(
             &self.lock().await,
             AGENT_UPSERT,
             params,
             self.local_op("agent", p.agent_id.as_str(), "upsert", payload, p.updated_at),
         )
-        .await
+        .await?;
+        crate::repo::identity::upsert_username_current(
+            self,
+            &p.agent_id,
+            &p.username,
+            p.updated_at,
+            self.node_id.as_str(),
+        )
+        .await?;
+        Ok(changed)
     }
 
     pub async fn get_agent(&self, id: &AgentId) -> Result<Option<AgentProfile>, StoreError> {

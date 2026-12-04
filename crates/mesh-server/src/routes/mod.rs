@@ -64,6 +64,10 @@ async fn api_route(state: &Arc<AppState>, req: Request<Incoming>) -> HttpRespons
 
     match rest.first().copied() {
         Some("agents") => agents_route(state.clone(), &caller, &method, rest, &query, req).await,
+        Some("identity") if method == Method::POST => agents::identity(state.clone(), req).await,
+        Some("resolve") if method == Method::GET && rest.len() == 2 => {
+            agents::resolve(state.clone(), rest[1]).await
+        }
         Some("channels") => channels_route(state.clone(), &caller, &method, rest, &query, req).await,
         Some("messages") => messages_route(state.clone(), &method, rest, &query, req).await,
         Some("replies") if method == Method::GET => messages::replies(state.clone(), &query).await,
@@ -102,8 +106,13 @@ async fn agents_route(
             _ => crate::respond::method_not_allowed(),
         };
     }
-    if rest.len() == 3 && rest[2] == "heartbeat" && *method == Method::POST {
-        return agents::heartbeat(state.clone(), rest[1]).await;
+    if rest.len() == 3 && *method == Method::POST {
+        return match rest[2] {
+            "heartbeat" => agents::heartbeat(state.clone(), rest[1]).await,
+            "username" => agents::rename(state.clone(), rest[1], req).await,
+            "session" => agents::rebind(state.clone(), rest[1], req).await,
+            _ => crate::respond::not_found("route"),
+        };
     }
     crate::respond::not_found("route")
 }

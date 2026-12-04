@@ -6,6 +6,7 @@
 /// The single forward-only migration. `PRAGMA user_version` is set to 1 only
 /// after this batch has run successfully.
 pub(crate) const MIGRATION_V1: &str = r#"
+CREATE TABLE IF NOT EXISTS node_identity (
   node_id TEXT PRIMARY KEY, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS agents (
@@ -73,7 +74,35 @@ CREATE INDEX IF NOT EXISTS idx_deliveries_due ON deliveries(state, next_at);
 /// Unconditional heal batch. Runs on every open and never bumps
 /// `user_version`. Because every statement is `IF NOT EXISTS`, an intact
 /// database is untouched; a database killed between two DDL statements is
-/// completed.
+/// completed. `MIGRATION_V2` is intentionally *not* here: its `ALTER TABLE`
+/// is not idempotent and only runs once below version 2.
 pub(crate) const HEAL_STMTS: &[&str] = &[MIGRATION_V1];
 
-pub(crate) const SCHEMA_VERSION: i64 = 1;
+/// v2 (CR-001): identity aliases. Adds the `username` column to `agents` and
+/// the `usernames` / `session_aliases` tables. Runs exactly once, when
+/// `user_version < 2`; it is not part of the heal batch because `ALTER TABLE`
+/// is not idempotent. `"primary"` is quoted because PRIMARY is a SQLite
+/// keyword.
+pub(crate) const MIGRATION_V2: &str = r#"
+ALTER TABLE agents ADD COLUMN username TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS usernames (
+  username   TEXT PRIMARY KEY,      -- [a-z0-9-]{3,48}, unique forever
+  agent_id   TEXT NOT NULL,
+  current    INTEGER NOT NULL,      -- 1 = active handle, 0 = retired alias
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  updated_by TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS session_aliases (
+  session_id TEXT PRIMARY KEY,
+  agent_id   TEXT NOT NULL,
+  "primary"  INTEGER NOT NULL,      -- 1 = newest, 0 = superseded
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  updated_by TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_usernames_agent ON usernames(agent_id);
+CREATE INDEX IF NOT EXISTS idx_session_agent ON session_aliases(agent_id);
+"#;
+
+pub(crate) const SCHEMA_VERSION: i64 = 2;

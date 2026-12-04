@@ -26,6 +26,7 @@ pub fn agent(id: &AgentId, node: &NodeId, key: &str) -> AgentProfile {
     AgentProfile {
         agent_id: id.clone(),
         agent_key: key.to_owned(),
+        username: format!("agent-{}", &id.as_str()[..4.min(id.as_str().len())]),
         node_id: node.clone(),
         session_id: "ses_1".to_owned(),
         directory: "/tmp".to_owned(),

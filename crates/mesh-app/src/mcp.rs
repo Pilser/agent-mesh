@@ -223,7 +223,7 @@ async fn send_tool(client: &ApiClient, args: &Value) -> Result<String, String> {
     let payload = args.get("payload").cloned().filter(|v| !v.is_null());
     let silent = args.get("silent").and_then(|s| s.as_bool()).unwrap_or(false);
 
-    let req = SendRequest::new(class, recipient, channel, body, payload, silent);
+    let req = SendRequest::new(class, recipient, channel, body, payload, silent, None, None);
     let body = req.as_value().map_err(|e| e.to_string())?;
     post_text(client, "/api/messages", body).await
 }

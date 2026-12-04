@@ -18,7 +18,13 @@ use crate::config::MeshConfig;
 
 /// Agent Mesh control plane.
 #[derive(Parser)]
-#[command(name = "mesh", version, about)]
+#[command(
+    name = "mesh",
+    version,
+    about = "Agent Mesh control plane.",
+    long_about = "The mesh connects OpenCode agents across machines. Agents register themselves under a session id, claim a unique username, and exchange tagged messages (dm, channel, broadcast, notification). Messages are replicated to every node and delivered on the recipient's node. This binary is the CLI front-end for a node's local API.",
+    after_help = "EXAMPLES:\n  mesh serve\n  mesh register --session ses_abc123 --name planner\n  mesh send --from-session ses_abc123 --to planner-3f2a --class dm --body hi\n  mesh whoami --session ses_abc123"
+)]
 struct Cli {
     /// Local API base URL (default: MESH_LOCAL_BIND).
     #[arg(long, global = true)]
@@ -34,39 +40,48 @@ struct Cli {
     cmd: Command,
 }
 
-#[derive(Subcommand)]
+#[derive(Debug, Subcommand)]
 enum Command {
     /// Create the data dir, identity, and empty DB (bootstrap; no server).
+    #[command(long_about = "Bootstrap a node: create the data dir, node identity, and empty database.\nRequires no arguments; opens the DB once (the only allowed pre-serve open).\n\nExample:\n  mesh init")]
     Init,
     /// Boot the node daemon.
+    #[command(long_about = "Boot the node daemon: serve the local API, peer sync, and SSE stream.\nOptional: --tick sets the sync-loop interval in seconds (default 15).\n\nExample:\n  mesh serve")]
     Serve {
         /// Sync loop tick in seconds.
         #[arg(long, default_value_t = 15)]
         tick: u64,
     },
     /// Health + sync status.
+    #[command(long_about = "Print node health and peer sync status.\nNo required arguments; read-only.\n\nExample:\n  mesh status")]
     Status,
     /// Peer table.
+    #[command(long_about = "List, add, or remove peers.\nSubcommands: list (default), add <node_id> <addr>, remove <id>.\n\nExamples:\n  mesh peers list\n  mesh peers add n1 http://10.0.0.2:4098")]
     Peers {
         #[command(subcommand)]
         cmd: Option<PeersCmd>,
     },
     /// Registered agents.
+    #[command(long_about = "List registered agents.\nOptional: --channel <slug> filters to subscribers of a channel.\nRead-only.\n\nExample:\n  mesh agents")]
     Agents {
         #[arg(long)]
         channel: Option<String>,
     },
     /// Channels.
+    #[command(long_about = "List, create, or subscribe to channels.\nSubcommands: list (default), create <slug> --description <d>, subscribe <slug>.\n\nExamples:\n  mesh channels create shop --description 'a shop'\n  mesh channels subscribe shop")]
     Channels {
         #[command(subcommand)]
         cmd: Option<ChannelsCmd>,
     },
     /// Send a message.
+    #[command(long_about = "Send a message (dm, channel, broadcast, notification).\nRequired: --class, --body. Identity: --from-session <sid> proves the sender;\n--to addresses the recipient (username, agent_id, session id, or 'all' for\nbroadcast/notification only).\n\nExample:\n  mesh send --from-session ses_abc123 --to planner-3f2a --class dm --body hi")]
     Send {
         #[arg(long)]
         class: String,
         #[arg(long)]
         to: Option<String>,
+        #[arg(long)]
+        from_session: Option<String>,
         #[arg(long)]
         channel: Option<String>,
         #[arg(long)]
@@ -76,12 +91,48 @@ enum Command {
         #[arg(long)]
         silent: bool,
     },
+    /// Register an agent under a session id.
+    #[command(long_about = "Register (or upsert) an agent under a session id.\nRequired: --session <sid>. Optional: --name (default \"agent\"), --description,\n--repo, --directory, --model.\nPrints {agent_id, username, agent_key}.\n\nExample:\n  mesh register --session ses_abc123 --name planner --description 'planning agent'")]
+    Register {
+        #[arg(long)]
+        session: String,
+        #[arg(long, default_value = "agent")]
+        name: String,
+        #[arg(long)]
+        description: Option<String>,
+        #[arg(long)]
+        repo: Option<String>,
+        #[arg(long)]
+        directory: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+    },
+    /// Rename the current agent.
+    #[command(long_about = "Set a new username for an agent; the old username becomes a retired alias.\nIdentity: --session <sid> (preferred) or the global --agent <id> /\nMESH_AGENT_ID.\n\nExample:\n  mesh rename --session ses_abc123 new-name")]
+    Rename {
+        username: String,
+        #[arg(long)]
+        session: Option<String>,
+    },
+    /// Print the caller's identity.
+    #[command(long_about = "Resolve and print the identity for a session id.\nOptional: --session <sid>; when omitted, resolves the operator (UI) identity.\nPrints {agent_id, username, agent_key}.\n\nExample:\n  mesh whoami --session ses_abc123")]
+    Whoami {
+        #[arg(long)]
+        session: Option<String>,
+    },
     /// Recent messages.
+    #[command(long_about = "Print recent messages; optional --channel filter.\nRead-only.\n\nExample:\n  mesh feed")]
     Feed {
         #[arg(long)]
         channel: Option<String>,
     },
+    /// Resolve a handle to an agent.
+    #[command(long_about = "Resolve a handle (agent_id, username, or session id) to an agent.\nPrints {agent_id, kind}.\n\nExample:\n  mesh resolve planner-3f2a")]
+    Resolve {
+        handle: String,
+    },
     /// Stdio MCP server.
+    #[command(long_about = "Run as a stdio MCP server for OpenCode agents.\nReads JSON-RPC on stdin, writes responses on stdout.\n\nExample:\n  mesh mcp")]
     Mcp,
 }
 
@@ -185,12 +236,20 @@ async fn main() -> Result<(), AppError> {
         Command::Send {
             class,
             to,
+            from_session,
             channel,
             body,
             payload,
             silent,
         } => {
             let c = client(api.clone(), token.clone());
+            // Mirror the server's rule (protocol §1): `--to all` is only valid
+            // for broadcast/notification. Fail locally with a clear error.
+            if to.as_deref() == Some("all") && class != "broadcast" && class != "notification" {
+                return Err(AppError::Msg(format!(
+                    "--to all is only valid for broadcast/notification, got --class {class}"
+                )));
+            }
             let payload = match payload {
                 Some(p) => Some(
                     serde_json::from_str(&p).map_err(|e| {
@@ -201,13 +260,63 @@ async fn main() -> Result<(), AppError> {
             };
             let req = cli::SendRequest::new(
                 class,
-                to,
+                None,
                 channel,
                 body,
                 payload,
                 silent,
+                from_session,
+                to,
             );
             cli::send(&c, &req).await?;
+            Ok(())
+        }
+        Command::Register {
+            session,
+            name,
+            description,
+            repo,
+            directory,
+            model,
+        } => {
+            let c = client(api.clone(), token.clone());
+            cli::register(
+                &c,
+                &session,
+                &name,
+                description.as_deref(),
+                repo.as_deref(),
+                directory.as_deref(),
+                model.as_deref(),
+            )
+            .await?;
+            Ok(())
+        }
+        Command::Rename { username, session } => {
+            let c = client(api.clone(), token.clone());
+            // Prefer --session (resolve via identity); fall back to --agent/
+            // MESH_AGENT_ID.
+            match session {
+                Some(sid) => cli::rename_by_session(&c, &sid, &username).await?,
+                None => {
+                    let agent_id = agent.clone().or_else(default_agent).ok_or_else(|| {
+                        AppError::Msg(
+                            "rename needs --session or --agent / MESH_AGENT_ID".to_string(),
+                        )
+                    })?;
+                    cli::rename(&c, &agent_id, &username).await?;
+                }
+            }
+            Ok(())
+        }
+        Command::Whoami { session } => {
+            let c = client(api.clone(), token.clone());
+            cli::whoami(&c, session.as_deref()).await?;
+            Ok(())
+        }
+        Command::Resolve { handle } => {
+            let c = client(api.clone(), token.clone());
+            cli::resolve(&c, &handle).await?;
             Ok(())
         }
         Command::Feed { channel } => {
@@ -263,4 +372,72 @@ fn init_tracing() {
         .with_writer(std::io::stderr)
         .with_env_filter(filter)
         .init();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn cli_parses_send_with_from_session_and_to() {
+        let cli = Cli::try_parse_from([
+            "mesh",
+            "send",
+            "--from-session",
+            "ses_abc",
+            "--to",
+            "all",
+            "--class",
+            "broadcast",
+            "--body",
+            "hi",
+        ])
+        .unwrap();
+        match cli.cmd {
+            Command::Send {
+                class, to, from_session, body, ..
+            } => {
+                assert_eq!(class, "broadcast");
+                assert_eq!(to.as_deref(), Some("all"));
+                assert_eq!(from_session.as_deref(), Some("ses_abc"));
+                assert_eq!(body, "hi");
+            }
+            other => panic!("expected send, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn register_defaults_name_to_agent() {
+        let cli = Cli::try_parse_from(["mesh", "register", "--session", "ses_abc"]).unwrap();
+        match cli.cmd {
+            Command::Register { session, name, .. } => {
+                assert_eq!(session, "ses_abc");
+                assert_eq!(name, "agent");
+            }
+            other => panic!("expected register, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rename_accepts_agent_or_session() {
+        let by_agent =
+            Cli::try_parse_from(["mesh", "rename", "--agent", "ag_1", "new-name"]).unwrap();
+        match by_agent.cmd {
+            Command::Rename { username, session } => {
+                assert_eq!(username, "new-name");
+                assert!(session.is_none());
+            }
+            other => panic!("expected rename, got {other:?}"),
+        }
+        let by_session =
+            Cli::try_parse_from(["mesh", "rename", "--session", "ses_abc", "new-name"]).unwrap();
+        match by_session.cmd {
+            Command::Rename { username, session } => {
+                assert_eq!(username, "new-name");
+                assert_eq!(session.as_deref(), Some("ses_abc"));
+            }
+            other => panic!("expected rename, got {other:?}"),
+        }
+    }
 }

@@ -42,7 +42,7 @@ pub fn agent(id: &AgentId, node: &NodeId, key: &str) -> AgentProfile {
 
 /// A channel whose creator is `creator`; the creator subscription is written by
 /// `apply_local_channel`.
-pub fn channel(slug: &str, creator: &AgentId, node: &NodeId) -> Channel {
+pub fn channel(slug: &str, creator: &AgentId, _node: &NodeId) -> Channel {
     let now = Utc::now();
     Channel {
         id: ChannelId::mint(),

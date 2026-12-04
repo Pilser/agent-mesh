@@ -45,6 +45,7 @@ impl FakeOpenCode {
             .expect("bind fake opencode");
         let addr = listener.local_addr().expect("fake opencode addr");
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let requests_for_spawn = requests.clone();
 
         let handle = tokio::spawn(async move {
             loop {
@@ -53,7 +54,7 @@ impl FakeOpenCode {
                     Err(_) => continue,
                 };
                 let io = TokioIo::new(stream);
-                let state = requests.clone();
+                let state = requests_for_spawn.clone();
                 let sc = status;
                 tokio::spawn(async move {
                     let service = service_fn(move |req: Request<Incoming>| {

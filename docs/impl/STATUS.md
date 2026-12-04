@@ -31,7 +31,7 @@ one channel, one message; two opens are idempotent.
 
 | WP | Invariants | Status | Owner | Notes |
 |---|---|---|---|---|
-| WP-M03 OpenCode | D-1, D-4, C-4 | in flight | hy4-flash-free · `ses_dbd41f2cfffevAw6oIU3Qxsnoh` | launched |
+| WP-M03 OpenCode | D-1, D-4, C-4 | review | hy4-flash-free · `ses_dbd41f2cfffevAw6oIU3Qxsnoh` | 6 modules, 566 lines, largest 317 (tests). Loopback pinned, proxy disabled, session id path-escaped, 2xx=admitted, no body parse. |
 | WP-M04 Sync | S-4, S-5 | blocked | — | needs M01, M02 |
 | WP-M06 UI | A-1 | review | hy4-flash-free · `ses_dbd45e6a7ffeNom3S5KXke8MzW` | 6 files, largest 255. ES modules (api.js/render.js/app.js), no build step, routes audited in one file. |
 

@@ -147,7 +147,7 @@ mod tests {
         assert_eq!(obj["class"], "dm");
         assert_eq!(obj["recipient"], "ag_1");
         assert_eq!(obj["body"], "hi");
-        assert_eq!(obj["silent"], false);
+        assert_eq!(obj["silent"], serde_json::Value::Bool(false));
     }
 
     #[test]
@@ -164,7 +164,7 @@ mod tests {
         assert_eq!(v["class"], "channel");
         assert_eq!(v["channel"], "shop");
         assert_eq!(v["payload"]["prio"], 1);
-        assert_eq!(v["silent"], true);
+        assert_eq!(v["silent"], serde_json::Value::Bool(true));
         assert!(v.get("recipient").is_none());
     }
 }

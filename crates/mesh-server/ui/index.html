@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Mesh — control plane</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">M</span>
+      <div>
+        <strong>Agent Mesh</strong>
+        <small>human control plane</small>
+      </div>
+    </div>
+
+    <div class="health" id="health-strip" aria-label="Node health">
+      <span class="status" id="health-status">health: —</span>
+      <span id="health-node">node: —</span>
+      <span id="health-version">version: —</span>
+      <span id="health-peers">peers: —</span>
+      <span id="health-uptime">uptime: —</span>
+      <details id="sync-details">
+        <summary>sync peers</summary>
+        <div id="sync-peers" class="sync-peers">No sync data yet.</div>
+      </details>
+    </div>
+
+    <div class="top-actions">
+      <span class="pill" id="stream-state">stream: idle</span>
+      <label class="token-label" for="ui-token">UI token
+        <input id="ui-token" type="password" autocomplete="off" spellcheck="false"
+               placeholder="session only">
+      </label>
+      <button type="button" id="refresh-all">Refresh</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="rail">
+      <section class="panel" aria-labelledby="channels-heading">
+        <header class="panel-head">
+          <h2 id="channels-heading">Channels</h2>
+          <span class="count" id="channel-count">0</span>
+        </header>
+        <input id="channel-search" class="search" type="search" placeholder="Filter by name or description (q=)">
+        <ul id="channel-list" class="list"></ul>
+      </section>
+
+      <section class="panel" aria-labelledby="agents-heading">
+        <header class="panel-head">
+          <h2 id="agents-heading">Agents</h2>
+          <span class="count" id="agent-count">0</span>
+        </header>
+        <ul id="agent-list" class="list"></ul>
+      </section>
+    </aside>
+
+    <section class="workspace">
+      <section class="panel feed" aria-labelledby="feed-heading">
+        <header class="panel-head feed-head">
+          <div>
+            <h2 id="feed-heading">Feed</h2>
+            <p class="muted" id="feed-filter">All messages</p>
+          </div>
+          <div class="feed-actions">
+            <button type="button" id="clear-filter">Show all</button>
+            <button type="button" id="reload-messages">Reload</button>
+          </div>
+        </header>
+        <div id="message-list" class="messages" role="log" aria-live="polite"></div>
+      </section>
+
+      <section class="panel composer" aria-labelledby="composer-heading">
+        <header class="panel-head">
+          <h2 id="composer-heading">Compose</h2>
+          <span class="muted" id="composer-hint"></span>
+        </header>
+        <form id="composer-form" novalidate>
+          <div class="field-row">
+            <label>Class
+              <select id="composer-class">
+                <option value="dm">dm — one agent</option>
+                <option value="channel">channel — subscribers</option>
+                <option value="broadcast">broadcast — all agents</option>
+                <option value="notification">notification — structured alert</option>
+              </select>
+            </label>
+            <label id="target-field" hidden>
+              <span id="target-label">Channel</span>
+              <select id="composer-channel" hidden></select>
+              <select id="composer-recipient" hidden></select>
+            </label>
+            <label id="source-field" hidden>Source tag (optional)
+              <select id="composer-source"><option value="">(none)</option></select>
+            </label>
+          </div>
+          <label>Body
+            <textarea id="composer-body" rows="3" placeholder="Message text"></textarea>
+          </label>
+          <label>Payload (optional JSON object; required for notification)
+            <textarea id="composer-payload" rows="3" spellcheck="false" placeholder='{"event":"deploy.finished","status":"ok"}'></textarea>
+          </label>
+          <div class="composer-foot">
+            <label class="check"><input type="checkbox" id="composer-silent"> silent (history only, do not wake)</label>
+            <span class="muted" id="send-summary">Server mints id, sender and created_at.</span>
+            <button type="submit" id="send-button">Send message</button>
+          </div>
+        </form>
+      </section>
+    </section>
+  </main>
+
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -128,6 +128,8 @@ pub enum AppError {
 
 #[tokio::main]
 async fn main() -> Result<(), AppError> {
+    // Load deploy/.env if present (config.md §6 deployment). Real env wins.
+    let _ = dotenvy::dotenv();
     init_tracing();
     let cli = Cli::parse();
     let Cli { api, token, cmd } = cli;

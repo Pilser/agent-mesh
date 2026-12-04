@@ -9,6 +9,12 @@ node_identity.json
 peers.json
 *.sock
 
-# Deployment-local secrets and binaries.
+# Deployment-local secrets and binaries. deploy/ itself is tracked.
 deploy/.env
 deploy/bin/
+deploy/mesh.db
+deploy/mesh.db-shm
+deploy/mesh.db-wal
+deploy/node_identity.json
+deploy/peers.json
+deploy/logs/

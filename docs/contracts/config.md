@@ -9,7 +9,7 @@ variable is a CR. There are no implicit defaults outside this table.
 
 | Path | Default | Purpose |
 |---|---|---|
-| `MESH_DATA_DIR` | `$XDG_DATA_HOME/agent-mesh` or `~/.local/share/agent-mesh` | Root for DB, identity, secrets. Created `0700`. |
+| `MESH_DATA_DIR` | `$XDG_DATA_HOME/agent-mesh` or `~/.local/share/agent-mesh` | Root for DB, identity, secrets. Created `0700`. **Wins over XDG/HOME when set** (e.g. point it at `deploy/`). |
 | `MESH_DB_PATH` | `<data_dir>/mesh.db` | The Turso file. |
 | `MESH_IDENTITY_PATH` | `<data_dir>/node_identity.json` | `{ node_id, created_at }`, mode `0600`. |
 | `MESH_PEERS_PATH` | `<data_dir>/peers.json` | Peer table, mode `0600`. |

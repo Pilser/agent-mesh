@@ -1,0 +1,11 @@
+# Deploy-local ignores. The deploy folder is tracked; the binary and live
+# state are not.
+bin/
+.env
+mesh.db
+mesh.db-shm
+mesh.db-wal
+node_identity.json
+peers.json
+*.sock
+logs/

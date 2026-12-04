@@ -47,7 +47,11 @@ fn env(key: &str) -> Option<String> {
 pub fn load() -> Result<MeshConfig, ConfigError> {
     let xdg = env("XDG_DATA_HOME");
     let home = env("HOME");
-    let data_dir = data_dir(xdg.as_deref(), home.as_deref());
+    // config.md §1: MESH_DATA_DIR wins; otherwise XDG/HOME default.
+    let data_dir = match env("MESH_DATA_DIR").filter(|v| !v.trim().is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => data_dir(xdg.as_deref(), home.as_deref()),
+    };
 
     let db_path = path_env("MESH_DB_PATH", data_dir.join("mesh.db"));
     let identity_path = path_env("MESH_IDENTITY_PATH", data_dir.join("node_identity.json"));

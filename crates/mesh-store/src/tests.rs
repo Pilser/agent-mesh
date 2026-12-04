@@ -232,8 +232,8 @@ async fn invariant_identity_register_idempotent_by_session() {
     let dir = temp_dir("identity-reg");
     let store = MeshStore::open(&dir.join("db.sqlite")).await.unwrap();
 
-    let a = register(&store, "Planner Bot", "ses_abc12345");
-    let a2 = register(&store, "Planner Bot", "ses_abc12345");
+    let a = register(&store, "Planner Bot", "ses_abc12345").await;
+    let a2 = register(&store, "Planner Bot", "ses_abc12345").await;
 
     assert_eq!(a.agent_id, a2.agent_id, "same session must resolve to same agent");
     assert_eq!(a.username, a2.username, "handle must be stable");
@@ -248,7 +248,7 @@ async fn invariant_p5_rename_keeps_old_username_resolving() {
     let dir = temp_dir("identity-p5");
     let store = MeshStore::open(&dir.join("db.sqlite")).await.unwrap();
 
-    let a = register(&store, "Planner Bot", "ses_abc12345");
+    let a = register(&store, "Planner Bot", "ses_abc12345").await;
     store.rename_agent(&a.agent_id, "planner-renamed").await.unwrap();
 
     let old = store.resolve_handle(&a.username).await.unwrap().unwrap();
@@ -273,7 +273,7 @@ async fn invariant_p6_rebind_keeps_old_session_resolving() {
     let dir = temp_dir("identity-p6");
     let store = MeshStore::open(&dir.join("db.sqlite")).await.unwrap();
 
-    let a = register(&store, "Planner Bot", "ses_abc12345");
+    let a = register(&store, "Planner Bot", "ses_abc12345").await;
     store.rebind_session(&a.agent_id, "ses_new45678").await.unwrap();
 
     let old = store.resolve_handle("ses_abc12345").await.unwrap().unwrap();
@@ -295,8 +295,8 @@ async fn invariant_p7_rename_to_taken_current_username_conflicts() {
     let dir = temp_dir("identity-p7");
     let store = MeshStore::open(&dir.join("db.sqlite")).await.unwrap();
 
-    let a = register(&store, "Alpha", "ses_abc12345");
-    let b = register(&store, "Beta", "ses_xyz78901");
+    let a = register(&store, "Alpha", "ses_abc12345").await;
+    let b = register(&store, "Beta", "ses_xyz78901").await;
 
     let err = store.rename_agent(&a.agent_id, &b.username).await.unwrap_err();
     assert!(matches!(err, StoreError::Conflict(c) if c == "username_taken"));

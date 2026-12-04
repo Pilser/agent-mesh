@@ -19,6 +19,7 @@ mesh-sync.workspace = true
 mesh-opencode.workspace = true
 tokio.workspace = true
 clap.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true
 thiserror.workspace = true

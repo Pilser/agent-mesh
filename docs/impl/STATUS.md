@@ -21,7 +21,7 @@ Legend: `todo` · `in flight` · `review` · `done` · `blocked`
 
 | WP | Invariants | Status | Owner | Notes |
 |---|---|---|---|---|
-| WP-M01 Domain | P-1, P-2, P-3 | todo | — | — |
+| WP-M01 Domain | P-1, P-2, P-3 | in flight | hy4-flash-free · `ses_dbd45e6acffe4kJj504YaLb1qo` | launched |
 | WP-M02 Store | S-1, S-2, S-3 | blocked | — | needs M01 |
 
 **Wave 1 exit:** crate compiles; slug + envelope validation pass; store round-trips one agent,
@@ -33,7 +33,7 @@ one channel, one message; two opens are idempotent.
 |---|---|---|---|---|
 | WP-M03 OpenCode | D-1, D-4, C-4 | blocked | — | needs M01 |
 | WP-M04 Sync | S-4, S-5 | blocked | — | needs M01, M02 |
-| WP-M06 UI | A-1 | todo | — | independent (static) |
+| WP-M06 UI | A-1 | in flight | hy4-flash-free · `ses_dbd45e6a7ffeNom3S5KXke8MzW` | launched (static) |
 
 ## Wave 3 — integration (serial)
 

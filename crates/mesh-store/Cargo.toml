@@ -11,6 +11,7 @@ workspace = true
 mesh-domain.workspace = true
 turso = "0.8"
 tokio.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 chrono.workspace = true

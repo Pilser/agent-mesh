@@ -177,7 +177,10 @@ impl MeshStore {
                 .await
                 .map_err(StoreError::db)?;
             drop(guard);
-            return self.get_agent(&agent_id).await;
+            return self
+                .get_agent(&agent_id)
+                .await?
+                .ok_or_else(|| StoreError::NotFound(agent_id.as_str().to_owned()));
         }
 
         // Create path.
@@ -282,7 +285,11 @@ impl MeshStore {
 
     /// Rename an agent. The new username becomes current; the old one is kept
     /// as a retired alias (current=0) so it still resolves (P-5).
-    pub async fn rename_agent(&self, id: &AgentId, new_username: &str) -> Result<(), StoreError> {
+    pub async fn rename_agent(
+        &self,
+        id: &AgentId,
+        new_username: &str,
+    ) -> Result<AgentProfile, StoreError> {
         validate_username(new_username).map_err(domain_err)?;
 
         let guard = self.lock().await;
@@ -326,7 +333,10 @@ impl MeshStore {
             )
             .await
             .map_err(StoreError::db)?;
-        Ok(())
+        drop(guard);
+        self.get_agent(id)
+            .await?
+            .ok_or_else(|| StoreError::NotFound(id.as_str().to_owned()))
     }
 
     /// Rebind an agent's primary session. Old sessions stay as secondary

@@ -26,7 +26,8 @@ This folder is the **executable plan**. It is written to be:
 contract that WP cites. It does not invent cross-crate APIs. If a contract is missing, it raises
 a change request.
 
-**Build rule:** subagents never build. Main runs `cargo check`; CI is the verdict once wired.
+**Build rule:** subagents never build, and main does not build locally either. Code is verified
+only by dispatching CI (`task=check` / `task=test` / `task=release`).
 
 ---
 
@@ -53,7 +54,7 @@ a change request.
 | [WP-M03](WP-M03-opencode.md) | OpenCode V2 delivery client | 2 | `mesh-opencode` | D-1, D-4 |
 | [WP-M04](WP-M04-sync.md) | Sync exchange, LWW, backoff | 2 | `mesh-sync` | S-4, S-5 |
 | [WP-M06](WP-M06-ui.md) | Web UI assets | 2 | `mesh-server/ui` | A-1 (display) |
-| [WP-M05](WP-M05-server.md) | Local + peer HTTP API, SSE | 3 | `mesh-server` | A-2, A-3, A-4, D-2 |
+| [WP-M05](WP-M05-server.md) | Local + peer HTTP API, SSE | 3 | `mesh-server` | A-2, A-3, A-4, D-2, D-5 |
 | [WP-M07](WP-M07-app.md) | Binary: serve, CLI, MCP | 3 | `mesh-app` | C-1, C-2, C-3, C-4 |
 | [WP-M08](WP-M08-verify.md) | Verification harness | 3 | `mesh-testkit` | all |
 
@@ -75,6 +76,7 @@ Tests carry `// invariant: <id>`. A test that does not name an invariant is not 
 | **D-2** | The same message applied twice yields one delivery intent per agent | M05 |
 | **D-3** | `admitted` is set only on a 2xx from the local OpenCode server | M03 |
 | **D-4** | A `silent` message is never delivered with `delivery: "wake"` | M03 |
+| **D-5** | A message to `agent_operator` produces no delivery intent and is read only via `/api/replies` | M05 |
 | **A-1** | The local API is unreachable off-loopback unless a tunnel fronts it | M06, M05 |
 | **A-2** | Every `/peer/*` request without a valid bearer is 401, nothing executed | M05 |
 | **A-3** | `POST /api/messages` never accepts a client `id`/`sender`/`created_at` | M05 |

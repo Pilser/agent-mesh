@@ -38,7 +38,7 @@ Renamed from "notify bus" because the job grew: a bus forwards, a mesh **replica
 | **Messaging** | Direct messages, channel messages, broadcasts, and notifications — every message tagged. |
 | **Sync** | Full-mesh op-log exchange over Tailscale; offline-tolerant, resumes from a watermark. |
 | **Delivery** | The node that hosts an agent posts the message into that agent's OpenCode V2 session. |
-| **UI** | A browser control plane exposed with cloudflared: send to one/all/channel, watch sync health. |
+| **UI** | A browser control plane exposed with cloudflared: send to one/all/channel, receive agent replies labelled by sender, watch sync health. |
 | **Agent surface** | CLI subcommands and an MCP stdio server over the same core. |
 
 ## What it is not
@@ -117,6 +117,6 @@ Agent-mesh/
 
 1. **No file over 500 lines.** Split by concern in the same change that crosses it.
 2. **`lib.rs` is `mod` + re-exports only** (<80 lines).
-3. **Subagents never build.** They report files and owning crates; main verifies.
+3. **CI is the only verifier.** No local cargo, by anyone; one dispatch per task.
 4. **One owner per file set.** Two agents editing one file is worse than the original bug.
 5. **Contracts before code.** A missing contract is a CR, not an invention.

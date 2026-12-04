@@ -20,6 +20,10 @@ A `channel` or `broadcast` message fans out to the resolved set of recipients; e
 routed by the same rule. From the sender's point of view there is one message; from the mesh's
 point of view there are N delivery intents, one per hosting node.
 
+**The operator is never delivered to.** The reserved `agent_operator` identity (`protocol.md` §6)
+has no OpenCode session. A message whose `recipient = agent_operator` gets **no delivery intent**
+on any node; it is read by the UI via `GET /api/replies`.
+
 **Dedup:** a delivery intent is keyed `(message_id, agent_id)`. Applying the same message twice
 (possible in full mesh) inserts one intent because of `ON CONFLICT DO NOTHING`.
 

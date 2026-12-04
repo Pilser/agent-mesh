@@ -156,7 +156,38 @@ is never partially written and never synced.
 
 ---
 
-## 6. What this contract does not cover
+## 6. Operator (human) and agent replies
+
+The web UI is a human **operator**. To let a human address the mesh and receive answers, the
+operator is itself an agent row with a **reserved, non-minted id**:
+
+| Field | Value |
+|---|---|
+| `agent_id` | `agent_operator` (literal, reserved; never minted, never a UUID) |
+| `agent_key` | `operator@<node_slug>` |
+| `node_id` | the node serving that UI |
+| `session_id` | empty — the operator has no OpenCode session and is never delivered to |
+| `status` | `active` |
+
+**Operator → agent:** the UI sends a normal `dm` with `recipient = <agent_id>`. Its `sender` is
+the operator identity above, so agents see exactly who asked.
+
+**Agent → operator (reply):** an agent replies with `class = dm`, `recipient = agent_operator`,
+and `channel` set to the source channel when there was one. The reply is stored and synced like
+any DM.
+
+**Attribution is mandatory.** Every message the UI shows carries `sender.agent_id` and
+`sender.agent_key`, so a reply is labelled with **which agent replied**. A reply addressed to
+`agent_operator` is never queued for delivery (there is no session); it is **read** by the UI from
+`GET /api/replies` (§7 of `api.md`).
+
+**Why a reserved id, not a column:** it keeps one addressing model (`dm` to an `agent_id`), needs
+no new class, and makes "reply to the human" a first-class, syncable, auditable message that every
+node can see.
+
+---
+
+## 7. What this contract does not cover
 
 - **Sync mechanics** — see [`sync.md`](sync.md). The envelope is the *unit*; sync is how units
   move.

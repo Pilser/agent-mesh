@@ -5,22 +5,27 @@ How to build and verify **this workspace**. It deliberately copies the shape of
 
 The plan lives in [`docs/`](docs/README.md). Start there, not here.
 
-## Build: main verifies, subagents never build
+## Build: CI only — nothing compiles locally
 
-**Subagents do not run cargo.** Not `check`, not `build`, not `test`, not `clippy`. They report
-the files they changed and the crates they belong to. Main runs the one check per handoff.
-
-CI is not wired yet. Until `.github/workflows/mesh-ci.yml` exists, the verdict is:
+**No one runs cargo locally.** Not main, not subagents. Not `check`, `build`, `test`, or
+`clippy`. The only verdict is GitHub Actions:
 
 ```sh
-cargo check --workspace --all-targets      # run by main, once, after a batch of handoffs
+gh workflow run mesh-ci.yml -f task=check                       # whole workspace
+gh workflow run mesh-ci.yml -f task=check  -f package=mesh-store
+gh workflow run mesh-ci.yml -f task=test   -f package=mesh-store
+gh workflow run mesh-ci.yml -f task=release
 ```
 
-Do not run it per file, and never let two people run it at once against the same target dir.
+`gh run watch <id> --exit-status` blocks. This is the sole way code is verified.
 
-**Why the harness is strict about this:** the dependency tree is heavy (`turso`, `hyper`,
-`tokio`, a TLS stack). A cold local build wastes minutes that should be spent writing code. One
-check per handoff keeps verification honest without thrashing.
+**Subagents still never build** — that rule stays, and now it applies to main too. A subagent
+reports the files it changed and the crate it owns; the orchestrator pushes and dispatches CI.
+
+**Why:** the dependency tree is heavy (`turso`, `hyper`, `tokio`, a TLS stack). A cold local build
+is tens of minutes and burns the author's machine; a CI round is minutes and is the thing that
+actually gates the merge. Local builds also drift from the pinned toolchain. One CI run per batch,
+never per file, and never two against the same ref.
 
 ## Code layout: 500 lines max per file
 
@@ -61,8 +66,8 @@ Subagents do not read this file reliably. Repeat the rule in every delegation pr
 
 ## Before claiming done
 
-- [ ] `cargo check --workspace --all-targets` green for the crates the change touched
-- [ ] `cargo test` green if the change was behavioural
+- [ ] CI `task=check` green for the crates the change touched (never a local build)
+- [ ] CI `task=test` green if the change was behavioural
 - [ ] `docs/contracts/` updated if a wire shape, id, route, or env var changed
 - [ ] `docs/impl/STATUS.md` updated by the orchestrator, not the worker
 - [ ] no file over 500 lines that the change pushed across the limit

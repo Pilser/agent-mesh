@@ -1,0 +1,93 @@
+//! WP-M02 — delivery intents. Local only: never synced, no `node_id`.
+
+use chrono::{DateTime, Utc};
+use mesh_domain::{AgentId, DeliveryState, MsgId};
+use turso::params::Params;
+
+use crate::open::{DeliveryRow, MeshStore};
+use crate::{convert, StoreError};
+
+const DELIVERY_SELECT: &str = r#"
+SELECT message_id, agent_id, state, attempts, last_error, next_at
+FROM deliveries
+"#;
+
+impl MeshStore {
+    /// (Re)queue a delivery. Idempotent: a queued/retrying intent resets to
+    /// queued at now.
+    pub async fn enqueue_delivery(&self, msg: &MsgId, agent: &AgentId) -> Result<(), StoreError> {
+        let guard = self.lock().await;
+        let now = Utc::now();
+        guard
+            .execute(
+                "INSERT INTO deliveries (message_id, agent_id, state, attempts, last_error, next_at, updated_at) \
+                 VALUES (?1, ?2, 'queued', 0, NULL, ?3, ?3) \
+                 ON CONFLICT(message_id, agent_id) DO UPDATE SET \
+                   state = 'queued', \
+                   attempts = CASE WHEN deliveries.state IN ('queued','retrying') \
+                                   THEN deliveries.attempts ELSE 0 END, \
+                   last_error = NULL, next_at = ?3, updated_at = ?3",
+                Params::Positional(vec![
+                    convert::txt(msg.as_str()),
+                    convert::txt(agent.as_str()),
+                    convert::ts(now),
+                ]),
+            )
+            .await
+            .map_err(StoreError::db)?;
+        Ok(())
+    }
+
+    /// Deliveries whose `next_at` is due, oldest first.
+    pub async fn due_deliveries(
+        &self,
+        now: DateTime<Utc>,
+        n: usize,
+    ) -> Result<Vec<DeliveryRow>, StoreError> {
+        let guard = self.lock().await;
+        let mut rows = guard
+            .query(
+                &format!(
+                    "{DELIVERY_SELECT} WHERE next_at <= ?1 AND state IN ('queued','retrying') \
+                     ORDER BY next_at ASC LIMIT ?2"
+                ),
+                Params::Positional(vec![convert::ts(now), convert::int(n as i64)]),
+            )
+            .await
+            .map_err(StoreError::db)?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().await.map_err(StoreError::db)? {
+            out.push(convert::delivery(&row)?);
+        }
+        Ok(out)
+    }
+
+    /// Mark a delivery with exactly the given state and an optional error.
+    /// Bumps attempts.
+    pub async fn finish_delivery(
+        &self,
+        msg: &MsgId,
+        agent: &AgentId,
+        state: DeliveryState,
+        err: Option<&str>,
+    ) -> Result<(), StoreError> {
+        let guard = self.lock().await;
+        let now = Utc::now();
+        guard
+            .execute(
+                "UPDATE deliveries \
+                 SET state = ?1, attempts = attempts + 1, last_error = ?2, updated_at = ?3 \
+                 WHERE message_id = ?4 AND agent_id = ?5",
+                Params::Positional(vec![
+                    convert::delivery_state(state),
+                    convert::opt_txt(err),
+                    convert::ts(now),
+                    convert::txt(msg.as_str()),
+                    convert::txt(agent.as_str()),
+                ]),
+            )
+            .await
+            .map_err(StoreError::db)?;
+        Ok(())
+    }
+}

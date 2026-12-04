@@ -1,0 +1,48 @@
+//! WP-M02 — forward-only migrations and pragma draining.
+//!
+//! Pragmas are drained with `query` (never `execute`): turso returns a row for
+//! `journal_mode`, `page_size`, and `user_version`, and an undrained statement
+//! leaves the connection in a bad state.
+
+use turso::Connection;
+
+use crate::{convert, schema, StoreError};
+
+/// Run a SQL statement that may return rows, draining them all.
+pub(crate) async fn drain_query(conn: &Connection, sql: &str) -> Result<(), StoreError> {
+    let mut rows = conn.query(sql, ()).await.map_err(StoreError::db)?;
+    while rows.next().await.map_err(StoreError::db)?.is_some() {}
+    Ok(())
+}
+
+async fn user_version(conn: &Connection) -> Result<i64, StoreError> {
+    let mut rows = conn.query("PRAGMA user_version", ()).await.map_err(StoreError::db)?;
+    let mut version = 0;
+    while let Some(row) = rows.next().await.map_err(StoreError::db)? {
+        version = convert::i64_value(&row.get_value(0).map_err(StoreError::db)?)?;
+    }
+    Ok(version)
+}
+
+/// Open-time migration. Forward-only: v1 creates everything; the same
+/// `CREATE TABLE IF NOT EXISTS` batch is replayed unconditionally afterwards
+/// as a crash heal, without bumping `user_version`.
+pub(crate) async fn migrate(conn: &Connection) -> Result<(), StoreError> {
+    let version = user_version(conn).await?;
+    if version < schema::SCHEMA_VERSION {
+        conn.execute_batch(schema::MIGRATION_V1)
+            .await
+            .map_err(StoreError::db)?;
+        let sql = format!("PRAGMA user_version = {}", schema::SCHEMA_VERSION);
+        drain_query(conn, &sql).await?;
+    }
+    for stmt in schema::HEAL_STMTS {
+        conn.execute_batch(stmt).await.map_err(StoreError::db)?;
+    }
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub(crate) async fn current_version(conn: &Connection) -> Result<i64, StoreError> {
+    user_version(conn).await
+}

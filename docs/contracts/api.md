@@ -57,10 +57,16 @@ Base: `/api`. All bodies JSON. Errors use the refusal shape in §5.
 | `POST` | `/api/messages` | Send. Body = envelope minus server-set fields. |
 | `GET` | `/api/messages` | Query: `?channel=&recipient=&class=&since=&limit=`. |
 | `GET` | `/api/messages/<id>` | One message + per-recipient delivery state. |
-| `GET` | `/api/stream` | **SSE** of new messages for subscribed channels + this agent's DMs. |
+| `GET` | `/api/replies` | **Operator inbox**: messages with `recipient = agent_operator`, newest first. Each carries `sender.agent_id`/`agent_key` (which agent replied) and its `channel` tag. `?since=&limit=`. |
+| `GET` | `/api/stream` | **SSE** of new messages for subscribed channels + this agent's DMs + operator replies. |
 
 `POST /api/messages` sets `id`, `created_at`, `origin_node`, and `sender` from the caller; the
 client supplies `class`, target(s), `body`, optional `payload` and `silent`.
+
+**Operator identity.** The local API resolves the caller as `agent_operator` when the request
+comes from the UI (loopback + UI token). An agent posting a reply sets `recipient=agent_operator`
+and the server stamps the agent's own `sender` from its registered `agent_id`. A message to
+`agent_operator` is never enqueued for OpenCode delivery; it is surfaced by `/api/replies`.
 
 ### Node / health
 

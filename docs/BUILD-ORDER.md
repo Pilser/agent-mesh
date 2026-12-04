@@ -72,8 +72,11 @@ correctness; a regression hidden inside a 1200-line PR is the most likely way th
 
 ## What to verify after each PR
 
+CI only — never a local build:
+
 ```sh
-cargo check --workspace --all-targets
+gh workflow run mesh-ci.yml -f task=check
+gh workflow run mesh-ci.yml -f task=test  -f package=<crate>
 ```
 
 | After | Prove |

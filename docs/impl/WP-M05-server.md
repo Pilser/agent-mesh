@@ -65,9 +65,15 @@ POST /api/messages  (local, authenticated)
       broadcast   -> all agents
       notification-> per its target(s) or all
  5. for each recipient with node_id == self: store.enqueue_delivery
+    skip agent_operator entirely — it has no session and is read via /api/replies
  6. syncer.notify_local_write()                    // fire-and-forget
  7. 201 + envelope
 ```
+
+**Operator calls (§6 of `protocol.md`).** A request from the UI resolves `sender = agent_operator`.
+`GET /api/replies` returns messages where `recipient = agent_operator`, newest first, each with its
+`sender.agent_id`/`agent_key` so the UI shows *which agent replied*. The SSE stream also fans
+operator-replies to the UI.
 
 ## ADD — delivery worker
 
@@ -105,7 +111,9 @@ filters to the caller's subscribed channels, DMs, broadcasts, and notifications.
 4. `// invariant: D-2` apply one channel message twice → exactly one delivery row per local
    subscriber.
 5. `// invariant: D-1` a message for a remote agent enqueues nothing locally.
-6. SSE delivers a live message to a subscribed client and not to a non-subscriber.
+6. `// invariant: D-5` a `dm` to `agent_operator` enqueues no delivery and appears in
+   `GET /api/replies` with its `sender.agent_key`.
+7. SSE delivers a live message to a subscribed client and not to a non-subscriber.
 
 ## Acceptance
 

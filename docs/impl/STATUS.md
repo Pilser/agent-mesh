@@ -22,7 +22,7 @@ Legend: `todo` · `in flight` · `review` · `done` · `blocked`
 | WP | Invariants | Status | Owner | Notes |
 |---|---|---|---|---|
 | WP-M01 Domain | P-1, P-2, P-3 | review | hy4-flash-free · `ses_dbd45e6acffe4kJj504YaLb1qo` | 9 modules, 612 lines, largest 175. All required types + tests written (not run). Deviation: notification only requires payload present (object-shape enforced at API boundary). |
-| WP-M02 Store | S-1, S-2, S-3 | in flight | Mercury 3 · `ses_dbd3af37dffeUmuGTGx13oEhc0` | Hy4 ran out of credit after error/schema/migrate/convert; resumed on Mercury 3 to add open/repo/tests. |
+| WP-M02 Store | S-1, S-2, S-3 | review | Mercury 3 · `ses_dbd3af37dffeUmuGTGx13oEhc0` | 10 modules, 1660 lines, largest 273. Hy4 ran out at 4 files; Mercury finished open/repo/tests. Main fixed a truncated fn sig, Lock-on-infallible-lock, and guard/&Connection mismatches. Awaiting CI. |
 
 **Wave 1 exit:** crate compiles; slug + envelope validation pass; store round-trips one agent,
 one channel, one message; two opens are idempotent.
@@ -39,7 +39,7 @@ one channel, one message; two opens are idempotent.
 
 | WP | Invariants | Status | Owner | Notes |
 |---|---|---|---|---|
-| WP-M05 Server | A-2, A-3, A-4, D-2 | blocked | — | needs M02, M03, M04 |
+| WP-M05 Server | A-2, A-3, A-4, D-2, D-5 | blocked | — | needs M02, M03, M04 |
 | WP-M07 App | C-1, C-2, C-3, C-4 | blocked | — | needs M05 |
 | WP-M08 Verify | all | blocked | — | last WP |
 

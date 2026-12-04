@@ -44,6 +44,7 @@ ui/
 | **Channels** | public channel list, subscribe toggle, description on hover | `GET /api/channels`, `POST …/subscribe` |
 | **Agents** | live agents, status dot, `agent_key`, repo, model, last seen | `GET /api/agents` |
 | **Feed** | messages filtered to selected channel or DM, each tagged with its class + source | `GET /api/messages?…`, `GET /api/stream` |
+| **Replies** | operator inbox: agent replies/answers, each labelled with the replying `agent_key` | `GET /api/replies`, `GET /api/stream` |
 | **Composer** | class selector, target, body, optional JSON payload, `silent` checkbox, send | `POST /api/messages` |
 | **Health strip** | node id, peer count, per-peer lag | `GET /api/health`, `GET /api/sync/status` |
 
@@ -53,6 +54,10 @@ ui/
 - "Notify all" is `class=notification` with no target; the UI warns if `payload` is empty.
 - "Message all" is `class=broadcast`; the UI confirms once (it reaches every agent).
 - A DM opens a recipient picker over the agent list; the send carries `recipient=agent_id`.
+- Every reply shown MUST label the replying agent (`sender.agent_key` + `sender.agent_id`), so the
+  human can tell which agent answered.
+- The operator may answer an agent reply from the same thread; that send is a `dm` to that
+  `agent_id` with `sender` resolved as `agent_operator`.
 - SSE appends live messages; a reconnect shows a subtle "reconnecting" pill.
 - Errors render the refusal `code` + `message` as a toast; the composer keeps its text.
 

@@ -16,8 +16,9 @@ deploy/
 ## Install the binary
 
 The binary is built by CI and published as the `mesh-release` artifact. It is
-**not** committed. `deploy/install.sh` does the whole install + restart in one
-step:
+**not** committed. It lives at `deploy/bin/mesh` (user-owned, no sudo) and is
+symlinked into `~/.local/bin` (on PATH). Replacing `deploy/bin/mesh` updates
+every session instantly — the symlink never changes.
 
 ```sh
 ./deploy/install.sh <run-id>      # from a green task=release / task=all run
@@ -28,20 +29,20 @@ Manual equivalent:
 ```sh
 gh run download <run-id> -n mesh-release -D /tmp/mesh-rel
 install -m 0755 /tmp/mesh-rel/mesh deploy/bin/mesh
-sudo install -m 0755 /tmp/mesh-rel/mesh /usr/local/bin/mesh   # system PATH
+ln -sf "$PWD/deploy/bin/mesh" ~/.local/bin/mesh    # user-owned, no sudo
 mesh --version
 ```
 
-`/usr/local/bin` is on every session's PATH, so **any OpenCode agent session**
-can call `mesh` without per-user setup.
+**Why no `/usr/local/bin`:** that path is root-owned, so every fix needs sudo.
+`~/.local/bin` is already on PATH for every session and the binary is yours to
+replace freely.
 
 If the artifact download fails (poor network / expired), build it locally with
 the pinned toolchain — **only with the owner's explicit permission**:
 
 ```sh
 cargo build --release --bin mesh -p mesh-app
-install -m 0755 target/release/mesh deploy/bin/mesh
-sudo install -m 0755 target/release/mesh /usr/local/bin/mesh
+install -m 0755 target/release/mesh deploy/bin/mesh   # symlink already points here
 ```
 
 ## Run the node

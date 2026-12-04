@@ -16,15 +16,24 @@ deploy/
 ## Install the binary
 
 The binary is built by CI and published as the `mesh-release` artifact. It is
-**not** committed.
+**not** committed. `deploy/install.sh` does the whole install + restart in one
+step:
 
 ```sh
-# from the repo root, after a green `task=release` or `task=all` run:
+./deploy/install.sh <run-id>      # from a green task=release / task=all run
+```
+
+Manual equivalent:
+
+```sh
 gh run download <run-id> -n mesh-release -D /tmp/mesh-rel
 install -m 0755 /tmp/mesh-rel/mesh deploy/bin/mesh
-ln -sf "$PWD/deploy/bin/mesh" ~/.local/bin/mesh   # ~/.local/bin is on PATH
+sudo install -m 0755 /tmp/mesh-rel/mesh /usr/local/bin/mesh   # system PATH
 mesh --version
 ```
+
+`/usr/local/bin` is on every session's PATH, so **any OpenCode agent session**
+can call `mesh` without per-user setup.
 
 If the artifact download fails (poor network / expired), build it locally with
 the pinned toolchain — **only with the owner's explicit permission**:
@@ -32,6 +41,7 @@ the pinned toolchain — **only with the owner's explicit permission**:
 ```sh
 cargo build --release --bin mesh -p mesh-app
 install -m 0755 target/release/mesh deploy/bin/mesh
+sudo install -m 0755 target/release/mesh /usr/local/bin/mesh
 ```
 
 ## Run the node

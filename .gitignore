@@ -18,3 +18,5 @@ deploy/mesh.db-wal
 deploy/node_identity.json
 deploy/peers.json
 deploy/logs/
+deploy/logs-serve.log
+deploy/logs-serve.pid

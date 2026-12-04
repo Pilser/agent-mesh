@@ -136,7 +136,7 @@ enum Command {
     Mcp,
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, Debug)]
 enum PeersCmd {
     List,
     Add {
@@ -148,7 +148,7 @@ enum PeersCmd {
     },
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, Debug)]
 enum ChannelsCmd {
     List,
     Create {

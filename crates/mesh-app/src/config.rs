@@ -1,0 +1,243 @@
+//! WP-M07 config: env/path resolution and the four startup refusals
+//! (docs/contracts/config.md §7). Pure parsing only; no DB access.
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Configuration errors — the startup refusals surface here as one-line reasons.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("config: {0}")]
+    Msg(String),
+    #[error("IO preparing config: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+/// Fully-resolved node configuration (config.md defaults). Every field mirrors a
+/// line of the config table; not every field is consumed by every mode, so the
+/// dead-code lint is relaxed here on purpose.
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct MeshConfig {
+    pub data_dir: PathBuf,
+    pub db_path: PathBuf,
+    pub identity_path: PathBuf,
+    pub peers_path: PathBuf,
+    pub local_bind: SocketAddr,
+    pub peer_bind: Option<SocketAddr>,
+    pub secret: Option<String>,
+    pub ui_token: Option<String>,
+    pub opencode_port: u16,
+    pub sync_tick: Duration,
+    pub delivery_tick: Duration,
+    pub delivery_max_attempts: u32,
+    pub log_level: String,
+}
+
+const DEFAULT_LOCAL_BIND: &str = "127.0.0.1:4097";
+const DEFAULT_PEER_BIND: &str = "0.0.0.0:4098";
+const DEFAULT_OPENCODE_PORT: u16 = 4096;
+
+fn env(key: &str) -> Option<String> {
+    std::env::var(key).ok()
+}
+
+/// Pull the whole config from the environment (C-3: no var outside config.md).
+pub fn load() -> Result<MeshConfig, ConfigError> {
+    let xdg = env("XDG_DATA_HOME");
+    let home = env("HOME");
+    let data_dir = data_dir(xdg.as_deref(), home.as_deref());
+
+    let db_path = path_env("MESH_DB_PATH", data_dir.join("mesh.db"));
+    let identity_path = path_env("MESH_IDENTITY_PATH", data_dir.join("node_identity.json"));
+    let peers_path = path_env("MESH_PEERS_PATH", data_dir.join("peers.json"));
+
+    let secret = secret(env("MESH_SECRET"))?;
+    let peer_bind = match &secret {
+        Some(_) => Some(parse_addr(
+            env("MESH_PEER_BIND"),
+            DEFAULT_PEER_BIND,
+            "MESH_PEER_BIND",
+        )?),
+        None => None, // C-1: no secret => no peer listener
+    };
+
+    let local_bind = parse_local_bind(env("MESH_LOCAL_BIND"), allow_public_local())?;
+
+    let opencode_port = env("MESH_OPENCODE_PORT")
+        .map(|v| parse_num(&v, "MESH_OPENCODE_PORT"))
+        .transpose()?
+        .unwrap_or(DEFAULT_OPENCODE_PORT);
+    let sync_tick = duration_env("MESH_SYNC_TICK", Duration::from_secs(15))?;
+    let delivery_tick = duration_env("MESH_DELIVERY_TICK", Duration::from_secs(2))?;
+    let delivery_max_attempts = env("MESH_DELIVERY_MAX_ATTEMPTS")
+        .map(|v| parse_num(&v, "MESH_DELIVERY_MAX_ATTEMPTS"))
+        .transpose()?
+        .unwrap_or(12);
+
+    Ok(MeshConfig {
+        data_dir,
+        db_path,
+        identity_path,
+        peers_path,
+        local_bind,
+        peer_bind,
+        secret,
+        ui_token: env("MESH_UI_TOKEN"),
+        opencode_port,
+        sync_tick,
+        delivery_tick,
+        delivery_max_attempts,
+        log_level: env("MESH_LOG_LEVEL").unwrap_or_else(|| "info".into()),
+    })
+}
+
+fn data_dir(xdg: Option<&str>, home: Option<&str>) -> PathBuf {
+    if let Some(x) = xdg.filter(|s| !s.trim().is_empty()) {
+        return PathBuf::from(x).join("agent-mesh");
+    }
+    home.map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".local/share/agent-mesh")
+}
+
+fn path_env(key: &str, default: PathBuf) -> PathBuf {
+    env(key).map(PathBuf::from).unwrap_or(default)
+}
+
+/// C-3 refusal #3: `MESH_SECRET` set-but-empty after trim is a typo, not a
+/// disable. Unset => `None` (single-node mode).
+fn secret(raw: Option<String>) -> Result<Option<String>, ConfigError> {
+    match raw {
+        None => Ok(None),
+        Some(s) => {
+            let t = s.trim();
+            if t.is_empty() {
+                Err(ConfigError::Msg(
+                    "MESH_SECRET is set but empty after trim".into(),
+                ))
+            } else {
+                Ok(Some(t.to_string()))
+            }
+        }
+    }
+}
+
+fn allow_public_local() -> bool {
+    env("MESH_ALLOW_PUBLIC_LOCAL").as_deref() == Some("1")
+}
+
+/// Refusal #2: the local bind must be loopback unless explicitly opted in.
+fn parse_local_bind(raw: Option<String>, allow_public: bool) -> Result<SocketAddr, ConfigError> {
+    let addr = parse_addr(raw, DEFAULT_LOCAL_BIND, "MESH_LOCAL_BIND")?;
+    if !allow_public && !addr.ip().is_loopback() {
+        return Err(ConfigError::Msg(format!(
+            "MESH_LOCAL_BIND {addr} is not loopback; set MESH_ALLOW_PUBLIC_LOCAL=1 to allow"
+        )));
+    }
+    Ok(addr)
+}
+
+fn parse_addr(raw: Option<String>, default: &str, what: &str) -> Result<SocketAddr, ConfigError> {
+    let s = raw.unwrap_or_else(|| default.to_string()).trim().to_string();
+    s.parse::<SocketAddr>().map_err(|_| {
+        ConfigError::Msg(format!("{what} has invalid socket address: {s}"))
+    })
+}
+
+fn parse_num<T: std::str::FromStr>(raw: &str, what: &str) -> Result<T, ConfigError> {
+    raw.trim()
+        .parse::<T>()
+        .map_err(|_| ConfigError::Msg(format!("{what} has invalid number: {raw}")))
+}
+
+fn duration_env(key: &str, default: Duration) -> Result<Duration, ConfigError> {
+    match env(key) {
+        None => Ok(default),
+        Some(v) => parse_duration(&v).ok_or_else(|| {
+            ConfigError::Msg(format!("{key} has invalid duration: {v}"))
+        }),
+    }
+}
+
+fn parse_duration(s: &str) -> Option<Duration> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let (num, unit) = match s.chars().last() {
+        Some('s') => (&s[..s.len() - 1], 1u64),
+        Some('m') => (&s[..s.len() - 1], 60u64),
+        Some('h') => (&s[..s.len() - 1], 3600u64),
+        Some('d') => (&s[..s.len() - 1], 86400u64),
+        _ => (s, 1u64),
+    };
+    let n: u64 = num.trim().parse().ok()?;
+    Some(Duration::from_secs(n.saturating_mul(unit)))
+}
+
+/// C-2: the data dir must be 0700 or startup fails. Tighten when possible.
+#[cfg(unix)]
+pub fn ensure_data_dir_mode(dir: &Path) -> Result<(), ConfigError> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(dir)?;
+    let mode = std::fs::metadata(dir)?.permissions().mode();
+    const WANT: u32 = 0o700;
+    if mode & 0o777 != WANT {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(WANT))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub fn ensure_data_dir_mode(dir: &Path) -> Result<(), ConfigError> {
+    std::fs::create_dir_all(dir)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // invariant: C-3 — secret unset => single-node; set-but-empty after trim fails.
+    #[test]
+    fn secret_unset_is_single_node() {
+        assert!(secret(None).unwrap().is_none());
+        assert_eq!(secret(Some(" ab ".into())).unwrap().as_deref(), Some("ab"));
+        assert!(secret(Some("   ".into())).is_err());
+        assert!(secret(Some("".into())).is_err());
+    }
+
+    // invariant: refusal #2 — non-loopback local bind refused unless opted in.
+    #[test]
+    fn non_loopback_local_bind_refused() {
+        assert!(parse_local_bind(Some("0.0.0.0:4097".into()), false).is_err());
+        assert!(parse_local_bind(Some("0.0.0.0:4097".into()), true).is_ok());
+        assert!(parse_local_bind(Some("127.0.0.1:4097".into()), false).is_ok());
+    }
+
+    // invariant: C-2 — a 0777 data dir is tightened to 0700.
+    #[cfg(unix)]
+    #[test]
+    fn data_dir_tightened() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("mesh-config-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        ensure_data_dir_mode(&dir).unwrap();
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn duration_parsing() {
+        assert_eq!(parse_duration("15s"), Some(Duration::from_secs(15)));
+        assert_eq!(parse_duration("2m"), Some(Duration::from_secs(120)));
+        assert_eq!(parse_duration("1h"), Some(Duration::from_secs(3600)));
+        assert_eq!(parse_duration("0"), Some(Duration::ZERO));
+        assert_eq!(parse_duration("x"), None);
+    }
+}

@@ -36,20 +36,18 @@ pub(crate) async fn drain_pages<T, F>(
 ) -> Result<(usize, Option<OpId>), SyncError>
 where
     T: Transport + ?Sized,
-    F: for<'a> FnMut(&'a OpRow) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<bool, SyncError>> + 'a>,
-    >,
+    F: FnMut(&OpRow) -> Result<bool, SyncError>,
 {
     let mut applied_total = 0usize;
     let mut cursor = since.cloned();
-    let mut last_wm: Option<OpId> = None;
+    let mut last_wm: Option<OpId> = since.cloned();
 
     loop {
         let page: PullPage = transport.pull(peer, cursor.as_ref(), limit).await?;
         let page_len = page.ops.len();
 
         for op in &page.ops {
-            if apply(op).await? {
+            if apply(op)? {
                 applied_total += 1;
             }
         }
@@ -140,14 +138,31 @@ impl Syncer {
             st.get(&peer.node_id).and_then(|s| s.watermark.clone())
         };
 
-        let (applied, new_wm) = drain_pages(
-            self.transport.as_ref(),
-            peer,
-            watermark.as_ref(),
-            PAGE_LIMIT,
-            |op| Box::pin(async move { Ok(self.store.apply_remote_op(op).await?) }),
-        )
-        .await?;
+        let (applied, new_wm) = {
+            let mut applied_total = 0usize;
+            let mut cursor = watermark.clone();
+            let mut last_wm: Option<OpId> = watermark.clone();
+            loop {
+                let page: PullPage = self
+                    .transport
+                    .pull(peer, cursor.as_ref(), PAGE_LIMIT)
+                    .await?;
+                let page_len = page.ops.len();
+                for op in &page.ops {
+                    if self.store.apply_remote_op(op).await? {
+                        applied_total += 1;
+                    }
+                }
+                last_wm = page.next.clone().or_else(|| page.ops.last().map(|o| o.op_id.clone()));
+                if last_wm.is_some() {
+                    cursor = last_wm.clone();
+                }
+                if page_len < PAGE_LIMIT {
+                    break;
+                }
+            }
+            (applied_total, last_wm)
+        };
 
         let mut st = self.state.lock().await;
         let e = st.entry(peer.node_id.clone()).or_default();
@@ -312,7 +327,7 @@ mod tests {
             },
         ];
         let transport = ScriptedTransport::new(pages);
-        let (applied, wm) = drain_pages(&transport, &peer(), None, PAGE_LIMIT, |_| Box::pin(async { Ok(true) }))
+        let (applied, wm) = drain_pages(&transport, &peer(), None, PAGE_LIMIT, |_| Ok(true))
             .await
             .unwrap();
         assert_eq!(applied, 600);
@@ -326,7 +341,7 @@ mod tests {
             ops: vec![op(1)],
             next: Some(OpId::new("op_1")),
         }]);
-        let (applied, wm) = drain_pages(&transport, &peer(), None, PAGE_LIMIT, |_| Box::pin(async { Ok(true) }))
+        let (applied, wm) = drain_pages(&transport, &peer(), None, PAGE_LIMIT, |_| Ok(true))
             .await
             .unwrap();
         assert_eq!(applied, 1);
@@ -341,7 +356,7 @@ mod tests {
             ops: vec![op(1)],
             next: Some(OpId::new("op_1")),
         }]);
-        let (applied, wm) = drain_pages(&transport, &peer(), None, PAGE_LIMIT, |_| Box::pin(async { Ok(false) }))
+        let (applied, wm) = drain_pages(&transport, &peer(), None, PAGE_LIMIT, |_| Ok(false))
             .await
             .unwrap();
         assert_eq!(applied, 0);
@@ -351,7 +366,7 @@ mod tests {
     #[tokio::test]
     async fn empty_page_applies_nothing_and_keeps_watermark() {
         let transport = ScriptedTransport::new(vec![]);
-        let (applied, wm) = drain_pages(&transport, &peer(), None, PAGE_LIMIT, |_| Box::pin(async { Ok(true) }))
+        let (applied, wm) = drain_pages(&transport, &peer(), None, PAGE_LIMIT, |_| Ok(true))
             .await
             .unwrap();
         assert_eq!(applied, 0);
@@ -367,13 +382,11 @@ mod tests {
         let mut calls = 0;
         let r = drain_pages(&transport, &peer(), None, PAGE_LIMIT, |_| {
             calls += 1;
-            Box::pin(async move {
-                if calls == 2 {
-                    Err(SyncError::Decode("boom".into()))
-                } else {
-                    Ok(true)
-                }
-            })
+            if calls == 2 {
+                Err(SyncError::Decode("boom".into()))
+            } else {
+                Ok(true)
+            }
         })
         .await;
         assert!(r.is_err());

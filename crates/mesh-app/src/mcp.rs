@@ -1,0 +1,250 @@
+//! WP-M07 stdio MCP server. Hand-rolled JSON-RPC 2.0 (initialize, tools/list,
+//! tools/call). Reads requests on stdin, writes responses on stdout; all logs
+//! go to stderr via tracing.
+
+use serde_json::{json, Value};
+
+use crate::client::ApiClient;
+use crate::cli::SendRequest;
+
+#[derive(Debug, thiserror::Error)]
+pub enum McpError {
+    #[error("MCP io: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("MCP: {0}")]
+    Msg(String),
+}
+
+const PROTOCOL_VERSION: &str = "2024-11-05";
+
+/// The frozen agent-facing paragraph (WP-M07).
+pub const ABOUT: &str = "The mesh connects OpenCode agents across machines. Agents register themselves, join public channels, and exchange tagged messages (dm, channel, broadcast, notification). Messages are replicated to every node; delivery happens on the recipient's node. Use mesh_send to communicate; use mesh_channels to discover topics.";
+
+struct ToolDef {
+    name: &'static str,
+    description: &'static str,
+    input_schema: Value,
+}
+
+fn tool_definitions() -> Vec<ToolDef> {
+    vec![
+        ToolDef {
+            name: "mesh_about",
+            description: "Describe what the mesh is (frozen static text).",
+            input_schema: json!({"type": "object", "properties": {}}),
+        },
+        ToolDef {
+            name: "mesh_agents",
+            description: "List registered agents; optional channel filter.",
+            input_schema: json!({"type": "object", "properties": {"channel": {"type": "string"}}}),
+        },
+        ToolDef {
+            name: "mesh_channels",
+            description: "List public channels and their descriptions.",
+            input_schema: json!({"type": "object", "properties": {}}),
+        },
+        ToolDef {
+            name: "mesh_subscribe",
+            description: "Subscribe the caller to a channel.",
+            input_schema: json!({"type": "object", "properties": {"slug": {"type": "string"}}, "required": ["slug"]}),
+        },
+        ToolDef {
+            name: "mesh_send",
+            description: "Send a message (dm/channel/broadcast/notification).",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "class": {"type": "string", "enum": ["dm", "channel", "broadcast", "notification"]},
+                    "recipient": {"type": "string"},
+                    "channel": {"type": "string"},
+                    "body": {"type": "string"},
+                    "payload": {"type": "object"},
+                    "silent": {"type": "boolean"}
+                },
+                "required": ["class", "body"]
+            }),
+        },
+        ToolDef {
+            name: "mesh_feed",
+            description: "Recent messages; optional channel filter.",
+            input_schema: json!({"type": "object", "properties": {"channel": {"type": "string"}}}),
+        },
+    ]
+}
+
+pub async fn run(client: &ApiClient) -> Result<(), McpError> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let mut stdin = BufReader::new(tokio::io::stdin());
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = stdin.read_line(&mut line).await?;
+        if n == 0 {
+            break;
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        handle_line(client, &line).await?;
+    }
+    Ok(())
+}
+
+async fn handle_line(client: &ApiClient, line: &str) -> Result<(), McpError> {
+    let msg: Value = serde_json::from_str(line)
+        .map_err(|e| McpError::Msg(format!("bad request: {e}")))?;
+    let method = msg.get("method").and_then(|m| m.as_str()).unwrap_or("");
+    let params = msg.get("params").cloned().unwrap_or(json!({}));
+
+    let id = match msg.get("id").cloned() {
+        Some(id) => id, // has response
+        None => return Ok(()), // notification: no response expected
+    };
+
+    let response = dispatch(client, method, &params, id).await;
+    println!(
+        "{}",
+        serde_json::to_string(&response)
+            .map_err(|e| McpError::Msg(format!("encode: {e}")))?,
+    );
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    Ok(())
+}
+
+type RpcResult = Result<Value, (i64, String)>;
+
+async fn dispatch(client: &ApiClient, method: &str, params: &Value, id: Value) -> Value {
+    let res: RpcResult = match method {
+        "initialize" => Ok(init_result()),
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(tools_list()),
+        "tools/call" => tools_call(client, params).await,
+        _ => Err((-32601, format!("method not found: {method}"))),
+    };
+    match res {
+        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+        Err((code, message)) => {
+            json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+        }
+    }
+}
+
+fn init_result() -> Value {
+    json!({
+        "protocolVersion": PROTOCOL_VERSION,
+        "capabilities": {"tools": {"listChanged": false}},
+        "serverInfo": {"name": "mesh", "version": env!("CARGO_PKG_VERSION")},
+    })
+}
+
+fn tools_list() -> Value {
+    let tools: Vec<Value> = tool_definitions()
+        .into_iter()
+        .map(|t| {
+            json!({"name": t.name, "description": t.description, "inputSchema": t.input_schema})
+        })
+        .collect();
+    json!({"tools": tools})
+}
+
+async fn tools_call(client: &ApiClient, params: &Value) -> RpcResult {
+    let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
+    let args = params.get("arguments").cloned().unwrap_or(json!({}));
+    if !tool_definitions().iter().any(|t| t.name == name) {
+        return Err((-32602, format!("unknown tool: {name}")));
+    }
+    let (text, is_error) = call_tool(client, name, &args).await;
+    Ok(json!({"content": [{"type": "text", "text": text}], "isError": is_error}))
+}
+
+async fn call_tool(client: &ApiClient, name: &str, args: &Value) -> (String, bool) {
+    let r: Result<String, String> = match name {
+        "mesh_about" => Ok(ABOUT.to_string()),
+        "mesh_agents" => {
+            let path = channel_path("/api/agents", args);
+            get_text(client, &path).await
+        }
+        "mesh_channels" => get_text(client, "/api/channels").await,
+        "mesh_subscribe" => {
+            let slug = args
+                .get("slug")
+                .and_then(|s| s.as_str())
+                .ok_or_else(|| "missing slug".to_string())?;
+            post_text(client, &format!("/api/channels/{slug}/subscribe"), json!({})).await
+        }
+        "mesh_send" => send_tool(client, args).await,
+        "mesh_feed" => {
+            let path = channel_path("/api/messages", args);
+            get_text(client, &path).await
+        }
+        _ => Err(format!("unknown tool: {name}")),
+    };
+    match r {
+        Ok(text) => (text, false),
+        Err(e) => (e, true),
+    }
+}
+
+fn channel_path(base: &str, args: &Value) -> String {
+    match args.get("channel").and_then(|c| c.as_str()) {
+        Some(c) => format!("{base}?channel={c}"),
+        None => base.to_string(),
+    }
+}
+
+async fn get_text(client: &ApiClient, path: &str) -> Result<String, String> {
+    match client.get(path).await {
+        Ok(v) => serde_json::to_string_pretty(&v).map_err(|e| e.to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+async fn post_text(client: &ApiClient, path: &str, body: Value) -> Result<String, String> {
+    match client.post(path, body).await {
+        Ok(v) => serde_json::to_string_pretty(&v).map_err(|e| e.to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+async fn send_tool(client: &ApiClient, args: &Value) -> Result<String, String> {
+    let class = args
+        .get("class")
+        .and_then(|c| c.as_str())
+        .ok_or_else(|| "missing class".to_string())?
+        .to_string();
+    let recipient = args.get("recipient").and_then(|r| r.as_str()).map(String::from);
+    let channel = args.get("channel").and_then(|c| c.as_str()).map(String::from);
+    let body = args
+        .get("body")
+        .and_then(|b| b.as_str())
+        .ok_or_else(|| "missing body".to_string())?
+        .to_string();
+    let payload = args.get("payload").cloned().filter(|v| !v.is_null());
+    let silent = args.get("silent").and_then(|s| s.as_bool()).unwrap_or(false);
+
+    let req = SendRequest::new(class, recipient, channel, body, payload, silent);
+    let body = req.as_value().map_err(|e| e.to_string())?;
+    post_text(client, "/api/messages", body).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_list_contains_all_six() {
+        let names: Vec<&str> = tool_definitions().into_iter().map(|t| t.name).collect();
+        for want in [
+            "mesh_about",
+            "mesh_agents",
+            "mesh_channels",
+            "mesh_subscribe",
+            "mesh_send",
+            "mesh_feed",
+        ] {
+            assert!(names.contains(&want), "missing {want}");
+        }
+        assert_eq!(names.len(), 6);
+    }
+}

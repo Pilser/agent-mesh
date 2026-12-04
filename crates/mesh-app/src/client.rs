@@ -1,0 +1,98 @@
+//! WP-M07 HTTP client for CLI/MCP (loopback local API only). Never opens the DB.
+
+use reqwest::Method;
+use serde_json::Value;
+
+#[derive(Debug, thiserror::Error)]
+pub enum CliError {
+    #[error("request failed: {0}")]
+    Http(#[from] reqwest::Error),
+    #[error("API returned {status}: {body}")]
+    Api { status: u16, body: String },
+    #[error("response decode: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("{0}")]
+    Msg(String),
+}
+
+/// Thin client for the local API. `base` is e.g. `http://127.0.0.1:4097`;
+/// `token` is the UI token, sent as a Bearer when set (C-4 for the OpenCode
+/// side; here it is the UI auth).
+pub struct ApiClient {
+    http: reqwest::Client,
+    base: String,
+    token: Option<String>,
+}
+
+impl ApiClient {
+    pub fn new(base: String, token: Option<String>) -> Self {
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        Self {
+            http,
+            base: base.trim_end_matches('/').to_string(),
+            token,
+        }
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value, CliError> {
+        let url = format!("{}{}", self.base, path);
+        let mut rb = self.http.request(method, url);
+        if let Some(t) = &self.token {
+            rb = rb.bearer_auth(t);
+        }
+        if let Some(b) = body {
+            rb = rb.json(&b);
+        }
+        let resp = rb.send().await?;
+        let status = resp.status().as_u16();
+        let text = resp.text().await.unwrap_or_default();
+        if (200..=299).contains(&status) {
+            if text.trim().is_empty() {
+                return Ok(Value::Null);
+            }
+            Ok(serde_json::from_str(&text)?)
+        } else {
+            Err(CliError::Api { status, body: text })
+        }
+    }
+
+    pub async fn get(&self, path: &str) -> Result<Value, CliError> {
+        self.send(Method::GET, path, None).await
+    }
+
+    pub async fn post(&self, path: &str, body: Value) -> Result<Value, CliError> {
+        self.send(Method::POST, path, Some(body)).await
+    }
+
+    pub async fn delete(&self, path: &str) -> Result<Value, CliError> {
+        self.send(Method::DELETE, path, None).await
+    }
+}
+
+/// Default local API base from MESH_LOCAL_BIND (config.md §2).
+pub fn default_api() -> String {
+    match std::env::var("MESH_LOCAL_BIND") {
+        Ok(b) => {
+            let b = b.trim();
+            if b.contains("://") {
+                b.to_string()
+            } else {
+                format!("http://{b}")
+            }
+        }
+        Err(_) => "http://127.0.0.1:4097".to_string(),
+    }
+}
+
+/// Default UI token from MESH_UI_TOKEN (unset => no auth header).
+pub fn default_token() -> Option<String> {
+    std::env::var("MESH_UI_TOKEN").ok()
+}

@@ -27,6 +27,7 @@ pub(crate) fn ts(dt: DateTime<Utc>) -> Value {
     Value::Text(dt.to_rfc3339_opts(SecondsFormat::Micros, true))
 }
 
+#[allow(dead_code)]
 pub(crate) fn opt_ts(dt: Option<DateTime<Utc>>) -> Value {
     dt.map(ts).unwrap_or(Value::Null)
 }

@@ -109,8 +109,8 @@ pub async fn send(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse 
     // never read — the shape above has no such field.
     let sender = if let Some(sid) = &input.from_session {
         let agent = match state.store.agent_by_session(sid).await {
-            Some(a) => a,
-            None => match state
+            Ok(Some(a)) => a,
+            Ok(None) => match state
                 .store
                 .register_identity("agent", sid, "", "", None, "")
                 .await
@@ -118,6 +118,7 @@ pub async fn send(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse 
                 Ok(a) => a,
                 Err(_) => return respond::internal(),
             },
+            Err(_) => return respond::internal(),
         };
         Sender {
             agent_id: agent.agent_id.clone(),

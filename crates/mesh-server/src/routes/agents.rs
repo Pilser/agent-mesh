@@ -127,8 +127,8 @@ pub async fn identity(state: Arc<AppState>, req: Request<Incoming>) -> HttpRespo
     };
 
     let agent = match state.store.agent_by_session(&input.session_id).await {
-        Some(a) => a,
-        None => {
+        Ok(Some(a)) => a,
+        Ok(None) => {
             let name = input.name.clone().unwrap_or_else(|| "agent".to_owned());
             let directory = input.directory.clone().unwrap_or_default();
             let repo = input.repo.clone().unwrap_or_default();
@@ -149,6 +149,7 @@ pub async fn identity(state: Arc<AppState>, req: Request<Incoming>) -> HttpRespo
                 Err(_) => return respond::internal(),
             }
         }
+        Err(_) => return respond::internal(),
     };
 
     respond::json_response(
@@ -269,7 +270,7 @@ pub async fn rename(state: Arc<AppState>, id: &str, req: Request<Incoming>) -> H
         Err(_) => return respond::internal(),
     }
     // Collision across current AND retired usernames -> 409 username_taken.
-    if let Some(other) = state.store.agent_by_username(&username).await {
+    if let Ok(Some(other)) = state.store.agent_by_username(&username).await {
         if other.agent_id != aid {
             return respond::refusal(
                 StatusCode::CONFLICT,
@@ -312,7 +313,7 @@ pub async fn rebind(state: Arc<AppState>, id: &str, req: Request<Incoming>) -> H
         Err(_) => return respond::internal(),
     }
     // A session already primary for another agent -> 409 session_taken.
-    if let Some(other) = state.store.agent_by_session(&input.session_id).await {
+    if let Ok(Some(other)) = state.store.agent_by_session(&input.session_id).await {
         if other.agent_id != aid {
             return respond::refusal(
                 StatusCode::CONFLICT,

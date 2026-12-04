@@ -57,6 +57,49 @@ pub fn validate_slug(slug: &str) -> Result<(), DomainError> {
     Ok(())
 }
 
+const MIN_USERNAME_LEN: usize = 3;
+const MAX_USERNAME_LEN: usize = 48;
+
+/// `[a-z0-9-]{3,48}` — reject; never rewrite the input. This is the current
+/// handle grammar for `usernames.username` (CR-001).
+pub fn validate_username(u: &str) -> Result<(), DomainError> {
+    if u.len() < MIN_USERNAME_LEN || u.len() > MAX_USERNAME_LEN {
+        return Err(DomainError::InvalidKey(u.to_owned()));
+    }
+    if !u
+        .bytes()
+        .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+    {
+        return Err(DomainError::InvalidKey(u.to_owned()));
+    }
+    Ok(())
+}
+
+/// Derive the default username at registration: `slug(name)` + `-` + the
+/// **last 4 alphanumeric characters of the session id**, lowercased.
+/// Example (last 4 alnum of `ses_01M91NBD…48M4` => `48m4`):
+/// `derive_username("Planner Bot", "ses_01M91NBD…48M4")` ends in `-48m4`.
+/// The result is validated against `[a-z0-9-]{3,48}`. A session id with fewer
+/// than 4 alphanumeric characters is rejected.
+pub fn derive_username(name: &str, session_id: &str) -> Result<String, DomainError> {
+    let alnum: Vec<char> = session_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    if alnum.len() < 4 {
+        return Err(DomainError::InvalidKey(
+            "session id too short".to_owned(),
+        ));
+    }
+    let tail: String = alnum[alnum.len() - 4..]
+        .iter()
+        .collect::<String>()
+        .to_lowercase();
+    let derived = format!("{}-{}", slug(name), tail);
+    validate_username(&derived)?;
+    Ok(derived)
+}
+
 /// `slug(name)@slug(repo)` must stay within 120 bytes.
 pub fn validate_agent_key(key: &str) -> Result<(), DomainError> {
     if key.is_empty() || key.len() > MAX_AGENT_KEY_LEN {

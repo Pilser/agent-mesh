@@ -18,6 +18,7 @@ pub enum AgentStatus {
 pub struct AgentProfile {
     pub agent_id: AgentId,
     pub agent_key: String,
+    pub username: String,
     pub node_id: NodeId,
     pub session_id: String,
     pub directory: String,

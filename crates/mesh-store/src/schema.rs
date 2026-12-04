@@ -6,7 +6,6 @@
 /// The single forward-only migration. `PRAGMA user_version` is set to 1 only
 /// after this batch has run successfully.
 pub(crate) const MIGRATION_V1: &str = r#"
-CREATE TABLE IF NOT EXISTS node_identity (
   node_id TEXT PRIMARY KEY, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS agents (

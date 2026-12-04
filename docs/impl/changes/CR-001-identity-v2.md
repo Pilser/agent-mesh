@@ -35,10 +35,10 @@
 ### Username (new, display + addressing)
 
 - Every agent has **exactly one current username**, unique across the mesh.
-- Default at registration: `slug(name)` + `-` + **first 4 chars of the session id**
-  (the "start-or-end" rule; v1 uses the first 4). Example: `planner-3f2a`.
-  If the session id is shorter than 4 chars, pad with the last chars; if still
-  shorter, reject the session id as invalid.
+- Default at registration: `slug(name)` + `-` + the **last 4 alphanumeric chars of the session
+  id** (the distinguishing tail; non-alphanumerics stripped so a `ses_` prefix never eats the
+  discriminating part). Example: `planner-94m4`. Fewer than 4 alphanumerics left →
+  `422 invalid_session`.
 - **Updatable.** A rename sets a new current username; the old username is retained
   and rewritten as a **secondary alias** on the *same* agent. A message addressed to
   an old username still reaches the agent.

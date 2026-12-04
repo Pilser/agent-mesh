@@ -21,6 +21,6 @@ pub use error::DomainError;
 pub use ids::{AgentId, ChannelId, MsgId, NodeId, OpId};
 pub use message::{Envelope, MessageClass, Sender};
 pub use validation::{
-    agent_key, slug, validate_agent_key, validate_body_size, validate_class_target,
-    validate_payload_size, validate_slug,
+    agent_key, derive_username, slug, validate_agent_key, validate_body_size, validate_class_target,
+    validate_payload_size, validate_slug, validate_username,
 };

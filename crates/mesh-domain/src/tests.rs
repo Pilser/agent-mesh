@@ -6,9 +6,9 @@ use chrono::{DateTime, Utc};
 use serde_json::json;
 
 use crate::{
-    agent_key, slug, validate_agent_key, validate_body_size, validate_class_target,
-    validate_payload_size, validate_slug, AgentId, DeliveryState, DomainError, Envelope,
-    MessageClass, MsgId, NodeId, OpId, Sender,
+    agent_key, derive_username, slug, validate_agent_key, validate_body_size, validate_class_target,
+    validate_payload_size, validate_slug, validate_username, AgentId, DeliveryState, DomainError,
+    Envelope, MessageClass, MsgId, NodeId, OpId, Sender,
 };
 
 fn sample_envelope() -> Envelope {
@@ -100,6 +100,45 @@ fn agent_key_is_derived_once() {
     assert_eq!(agent_key("Planner Bot", "Agent-Mesh"), "planner-bot@agent-mesh");
     assert_eq!(validate_agent_key(&agent_key("Planner Bot", "Agent-Mesh")), Ok(()));
     assert!(validate_agent_key(&"x".repeat(121)).is_err());
+}
+
+#[test]
+fn username_derive_uses_last_4_alnum_of_session_and_validates() {
+    // The suffix is the *last 4 alphanumeric* chars of the session id,
+    // lowercased — not the raw first 4 (raw first 4 of "ses_..." is "ses_",
+    // which is useless).
+    let session = "ses_01M91NBDXY48M4";
+    let alnum: Vec<char> = session.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let tail: String = alnum[alnum.len() - 4..].iter().collect::<String>().to_lowercase();
+    let u = derive_username("Planner Bot", session).unwrap();
+    assert!(u.starts_with("planner-bot-"), "slug(name) prefix");
+    assert!(u.ends_with(&format!("-{tail}")), "suffix must be last-4 alnum: {u}");
+    assert_eq!(validate_username(&u), Ok(()));
+}
+
+#[test]
+fn username_derive_rejects_short_session_and_invalid_names() {
+    // Fewer than 4 alphanumeric characters => rejection.
+    assert!(matches!(
+        derive_username("Planner Bot", "ses_"),
+        Err(DomainError::InvalidKey(_))
+    ));
+    assert!(matches!(
+        derive_username("Planner Bot", "a"),
+        Err(DomainError::InvalidKey(_))
+    ));
+    // update 4 alnum, but the full derived username is valid.
+    assert!(derive_username("Planner Bot", "ses_01M").is_ok());
+}
+
+#[test]
+fn validate_username_rules() {
+    assert_eq!(validate_username("planner-3f2a"), Ok(()));
+    assert_eq!(validate_username("ab"), Err(DomainError::InvalidKey("ab".into())));
+    assert_eq!(validate_username(&"a".repeat(49)), Err(DomainError::InvalidKey("a".repeat(49))));
+    for bad in ["Planner", "under_score", "dot.name", "has space"] {
+        assert!(validate_username(bad).is_err());
+    }
 }
 
 #[test]

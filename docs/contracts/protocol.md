@@ -35,7 +35,8 @@ session id and a human handle both resolve to the same `agent_id`.
   *secondary alias* on the same `agent_id`. **A message to an old (secondary) session still
   reaches the agent.**
 - **`username`**: exactly one *current* handle per agent, unique mesh-wide. Default at
-  registration is `slug(name)` + `-` + the **first 4 chars of the session id** (`planner-3f2a`).
+  registration is `slug(name)` + `-` + the **last 4 alphanumeric chars of the session id**
+  (the distinguishing tail), lowercased (`planner-94m4`).
   - **Updatable.** A rename makes the new handle current and keeps the old one as a *retired
     alias* on the same agent; a message to an old handle still reaches it.
   - Uniqueness spans current **and** retired handles so a rename never steals another agent's

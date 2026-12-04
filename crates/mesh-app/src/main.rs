@@ -13,7 +13,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use mesh_store::MeshStore;
 
-use crate::client::{default_api, default_token, ApiClient};
+use crate::client::{default_agent, default_api, default_token, ApiClient};
 use crate::config::MeshConfig;
 
 /// Agent Mesh control plane.
@@ -26,6 +26,10 @@ struct Cli {
     /// UI token; sent as a Bearer (default: MESH_UI_TOKEN).
     #[arg(long, global = true)]
     token: Option<String>,
+    /// Acting agent id (default: MESH_AGENT_ID). Sent as X-Agent-Id so writes
+    /// are attributed to that registered agent, not the operator.
+    #[arg(long, global = true)]
+    agent: Option<String>,
     #[command(subcommand)]
     cmd: Command,
 }
@@ -132,9 +136,10 @@ async fn main() -> Result<(), AppError> {
     let _ = dotenvy::dotenv();
     init_tracing();
     let cli = Cli::parse();
-    let Cli { api, token, cmd } = cli;
+    let Cli { api, token, agent, cmd } = cli;
     let client = |api: Option<String>, token: Option<String>| -> ApiClient {
         ApiClient::new(api.unwrap_or_else(default_api), token.or_else(default_token))
+            .with_agent(agent.clone().or_else(default_agent))
     };
 
     match cmd {

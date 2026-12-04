@@ -22,6 +22,9 @@ pub struct ApiClient {
     http: reqwest::Client,
     base: String,
     token: Option<String>,
+    /// Acting agent id, sent as `X-Agent-Id` so the server attributes writes to
+    /// a registered agent instead of the operator (api.md §2, protocol §6).
+    agent_id: Option<String>,
 }
 
 impl ApiClient {
@@ -34,7 +37,14 @@ impl ApiClient {
             http,
             base: base.trim_end_matches('/').to_string(),
             token,
+            agent_id: None,
         }
+    }
+
+    /// Set the acting agent id (from `--agent` or `MESH_AGENT_ID`).
+    pub fn with_agent(mut self, agent_id: Option<String>) -> Self {
+        self.agent_id = agent_id.filter(|s| !s.trim().is_empty());
+        self
     }
 
     async fn send(
@@ -47,6 +57,9 @@ impl ApiClient {
         let mut rb = self.http.request(method, url);
         if let Some(t) = &self.token {
             rb = rb.bearer_auth(t);
+        }
+        if let Some(a) = &self.agent_id {
+            rb = rb.header("x-agent-id", a);
         }
         if let Some(b) = body {
             rb = rb.json(&b);
@@ -95,4 +108,9 @@ pub fn default_api() -> String {
 /// Default UI token from MESH_UI_TOKEN (unset => no auth header).
 pub fn default_token() -> Option<String> {
     std::env::var("MESH_UI_TOKEN").ok()
+}
+
+/// Default acting agent id from MESH_AGENT_ID (unset => operator).
+pub fn default_agent() -> Option<String> {
+    std::env::var("MESH_AGENT_ID").ok()
 }

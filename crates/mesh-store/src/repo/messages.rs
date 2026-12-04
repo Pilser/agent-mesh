@@ -10,8 +10,8 @@ use crate::{convert, StoreError};
 
 pub(crate) const MESSAGE_INSERT: &str = r#"
 INSERT INTO messages (id, class, channel, recipient, sender, body, payload,
-                      silent, created_at, origin_node, redacted)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0)
+                      silent, created_at, origin_node, redacted, updated_by)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11)
 ON CONFLICT(id) DO NOTHING
 "#;
 
@@ -20,7 +20,7 @@ SELECT id, class, channel, recipient, sender, body, payload, silent, created_at,
 FROM messages
 "#;
 
-pub(crate) fn message_params(e: &Envelope) -> Result<Vec<Value>, StoreError> {
+pub(crate) fn message_params(e: &Envelope, updated_by: &str) -> Result<Vec<Value>, StoreError> {
     Ok(vec![
         convert::txt(e.id.as_str()),
         convert::class(e.class),
@@ -35,13 +35,14 @@ pub(crate) fn message_params(e: &Envelope) -> Result<Vec<Value>, StoreError> {
         convert::boolean(e.silent),
         convert::ts(e.created_at),
         convert::txt(e.origin_node.as_str()),
+        convert::txt(updated_by),
     ])
 }
 
 impl MeshStore {
     /// Insert a local message. Returns false on duplicate id.
     pub async fn insert_local_message(&self, e: &Envelope) -> Result<bool, StoreError> {
-        let params = message_params(e)?;
+        let params = message_params(e, self.node_id.as_str())?;
         let payload = serde_json::to_value(e)?;
         apply_lww(
             &self.lock().await,

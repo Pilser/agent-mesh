@@ -112,7 +112,12 @@ async fn invariant_s3_lww_older_loses_no_oplog() {
     assert_eq!(store.ops_since(None, 100).await.unwrap().len(), 1);
     assert_eq!(store.list_channels().await.unwrap().len(), 1);
     let ch = store.channel_by_slug(&newer.slug).await.unwrap().unwrap();
-    assert_eq!(ch.updated_at, now, "newer write must win");
+    // Turso stores RFC3339 with microsecond precision; compare at that granularity.
+    assert_eq!(
+        ch.updated_at.timestamp_micros(),
+        now.timestamp_micros(),
+        "newer write must win"
+    );
 }
 
 // Open -> migrate -> reopen: user_version stable, journal_mode wal.

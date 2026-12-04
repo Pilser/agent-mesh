@@ -96,7 +96,7 @@ impl MeshStore {
             }
             "message" => {
                 let e: Envelope = serde_json::from_value(op.payload.clone())?;
-                remote_apply(conn, MESSAGE_INSERT, message_params(&e)?, op).await
+                remote_apply(conn, MESSAGE_INSERT, message_params(&e, op.node_id.as_str())?, op).await
             }
             "tombstone" => self.apply_remote_tombstone(conn, op).await,
             other => Err(StoreError::Unsupported(format!("entity {other}"))),

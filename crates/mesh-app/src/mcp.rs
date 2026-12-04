@@ -167,10 +167,10 @@ async fn call_tool(client: &ApiClient, name: &str, args: &Value) -> (String, boo
         }
         "mesh_channels" => get_text(client, "/api/channels").await,
         "mesh_subscribe" => {
-            let slug = args
-                .get("slug")
-                .and_then(|s| s.as_str())
-                .ok_or_else(|| "missing slug".to_string())?;
+            let slug = match args.get("slug").and_then(|s| s.as_str()) {
+                Some(s) => s,
+                None => return ("missing slug".to_string(), true),
+            };
             post_text(client, &format!("/api/channels/{slug}/subscribe"), json!({})).await
         }
         "mesh_send" => send_tool(client, args).await,

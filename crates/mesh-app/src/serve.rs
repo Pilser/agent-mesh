@@ -74,13 +74,13 @@ async fn load_peers(syncer: &Arc<Syncer>, cfg: &MeshConfig) {
         }
     };
     for p in peers {
+        tracing::info!(peer = %p.node_id, addr = %p.addr, "loaded peer");
         let peer = Peer {
             node_id: NodeId::new(p.node_id),
             addr: p.addr,
             enabled: true,
         };
         syncer.add_peer(peer).await;
-        tracing::info!(peer = %p.node_id, addr = %p.addr, "loaded peer");
     }
 }
 

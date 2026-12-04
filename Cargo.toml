@@ -37,7 +37,7 @@ thiserror = "2"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 ulid = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "io-util", "fs", "sync", "signal"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "io-util", "io-std", "fs", "sync", "signal"] }
 
 # WP-M03/M05: HTTP server + client. `rustls-tls` keeps the mesh free of a system
 # OpenSSL dependency; `hyper-util` supplies the vetted `TokioIo` adapter.

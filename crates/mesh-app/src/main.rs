@@ -115,7 +115,7 @@ pub enum AppError {
     #[error(transparent)]
     Server(#[from] mesh_server::ServerError),
     #[error(transparent)]
-    Cli(#[from] cli::CliError),
+    Cli(#[from] client::CliError),
     #[error(transparent)]
     Mcp(#[from] mcp::McpError),
     #[error(transparent)]
@@ -130,20 +130,24 @@ pub enum AppError {
 async fn main() -> Result<(), AppError> {
     init_tracing();
     let cli = Cli::parse();
+    let Cli { api, token, cmd } = cli;
+    let client = |api: Option<String>, token: Option<String>| -> ApiClient {
+        ApiClient::new(api.unwrap_or_else(default_api), token.or_else(default_token))
+    };
 
-    match cli.cmd {
+    match cmd {
         Command::Init => init_cmd().await,
         Command::Serve { tick } => {
             let cfg = config::load()?;
             serve::run(cfg, Some(Duration::from_secs(tick))).await
         }
         Command::Status => {
-            let c = client_for(&cli);
+            let c = client(api.clone(), token.clone());
             cli::status(&c).await?;
             Ok(())
         }
         Command::Peers { cmd } => {
-            let c = client_for(&cli);
+            let c = client(api.clone(), token.clone());
             match cmd.unwrap_or(PeersCmd::List) {
                 PeersCmd::List => cli::peers_list(&c).await?,
                 PeersCmd::Add { node_id, addr } => {
@@ -154,12 +158,12 @@ async fn main() -> Result<(), AppError> {
             Ok(())
         }
         Command::Agents { channel } => {
-            let c = client_for(&cli);
+            let c = client(api.clone(), token.clone());
             cli::agents(&c, channel.as_deref()).await?;
             Ok(())
         }
         Command::Channels { cmd } => {
-            let c = client_for(&cli);
+            let c = client(api.clone(), token.clone());
             match cmd.unwrap_or(ChannelsCmd::List) {
                 ChannelsCmd::List => cli::channels_list(&c).await?,
                 ChannelsCmd::Create { slug, description } => {
@@ -179,7 +183,7 @@ async fn main() -> Result<(), AppError> {
             payload,
             silent,
         } => {
-            let c = client_for(&cli);
+            let c = client(api.clone(), token.clone());
             let payload = match payload {
                 Some(p) => Some(
                     serde_json::from_str(&p).map_err(|e| {
@@ -200,23 +204,18 @@ async fn main() -> Result<(), AppError> {
             Ok(())
         }
         Command::Feed { channel } => {
-            let c = client_for(&cli);
+            let c = client(api.clone(), token.clone());
             cli::feed(&c, channel.as_deref()).await?;
             Ok(())
         }
         Command::Mcp => {
-            let c = client_for(&cli);
+            let c = client(api.clone(), token.clone());
             mcp::run(&c).await?;
             Ok(())
         }
     }
 }
 
-fn client_for(cli: &Cli) -> ApiClient {
-    let base = cli.api.clone().unwrap_or_else(default_api);
-    let token = cli.token.clone().or_else(default_token);
-    ApiClient::new(base, token)
-}
 
 async fn init_cmd() -> Result<(), AppError> {
     let cfg = config::load()?;

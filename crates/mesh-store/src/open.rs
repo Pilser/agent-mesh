@@ -54,6 +54,7 @@ pub struct MsgFilter {
 }
 
 /// The store. Clone it — never connect twice.
+#[derive(Clone)]
 pub struct MeshStore {
     pub(crate) node_id: NodeId,
     pub(crate) conn: Arc<Mutex<Connection>>,

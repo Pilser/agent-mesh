@@ -147,7 +147,8 @@ mod tests {
         assert_eq!(obj["class"], "dm");
         assert_eq!(obj["recipient"], "ag_1");
         assert_eq!(obj["body"], "hi");
-        assert_eq!(obj["silent"], serde_json::Value::Bool(false));
+        // silent:false is omitted; the server defaults to wake (silent=false).
+        assert!(obj.get("silent").is_none());
     }
 
     #[test]

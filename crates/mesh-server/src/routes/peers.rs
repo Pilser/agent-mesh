@@ -6,7 +6,7 @@ use std::sync::Arc;
 use hyper::body::Incoming;
 use hyper::{Request, StatusCode};
 
-use mesh_domain::NodeId;
+use mesh_domain::{NodeId, OpId};
 use mesh_sync::Peer;
 use serde::Deserialize;
 

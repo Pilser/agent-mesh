@@ -1,0 +1,234 @@
+//! `/api/channels/*` routes: create, list, get, subscribe/unsubscribe, patch,
+//! delete.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use chrono::Utc;
+use hyper::body::Incoming;
+use hyper::{Request, StatusCode};
+
+use mesh_domain::{Channel, ChannelId, OpId};
+use mesh_store::OpRow;
+use serde::Deserialize;
+
+use crate::auth::Caller;
+use crate::respond::{self, HttpResponse};
+use crate::state::AppState;
+
+#[derive(Deserialize)]
+struct CreateChannel {
+    slug: String,
+    description: String,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct PatchChannel {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    archived: Option<bool>,
+}
+
+pub async fn create(state: Arc<AppState>, caller: &Caller, req: Request<Incoming>) -> HttpResponse {
+    let body = match respond::collect_body(req).await {
+        Ok(b) => b,
+        Err(e) => return respond::refusal(StatusCode::UNPROCESSABLE_ENTITY, "invalid_body", e),
+    };
+    let input: CreateChannel = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            return respond::refusal(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_body",
+                e.to_string(),
+            )
+        }
+    };
+    if let Err(e) = mesh_domain::validate_slug(&input.slug) {
+        return respond::from_domain(e);
+    }
+    if let Ok(Some(_)) = state.store.channel_by_slug(&input.slug).await {
+        return respond::refusal(
+            StatusCode::CONFLICT,
+            "channel_exists",
+            format!("channel '{}' already exists", input.slug),
+        );
+    }
+
+    let now = Utc::now();
+    let ch = Channel {
+        id: ChannelId::mint(),
+        slug: input.slug.clone(),
+        name: input.name.unwrap_or_else(|| input.slug.clone()),
+        description: input.description,
+        creator_agent: caller.agent_id.clone(),
+        created_at: now,
+        archived: false,
+        deleted: false,
+        updated_at: now,
+    };
+    match state.store.apply_local_channel(&ch).await {
+        Ok(_) => respond::json_response(StatusCode::CREATED, &ch),
+        Err(e) => {
+            tracing::error!(err=%e, "channel create failed");
+            respond::internal()
+        }
+    }
+}
+
+pub async fn list(state: Arc<AppState>, query: &HashMap<String, String>) -> HttpResponse {
+    match state.store.list_channels().await {
+        Ok(mut v) => {
+            if let Some(q) = query.get("q") {
+                v.retain(|c| c.name.contains(q) || c.description.contains(q));
+            }
+            respond::json_response(StatusCode::OK, &v)
+        }
+        Err(_) => respond::internal(),
+    }
+}
+
+pub async fn get(state: Arc<AppState>, slug: &str) -> HttpResponse {
+    match state.store.channel_by_slug(slug).await {
+        Ok(Some(ch)) => match state.store.subscribers(&ch.id.as_str()).await {
+            Ok(subs) => {
+                let out = serde_json::json!({
+                    "channel": ch,
+                    "subscriber_count": subs.len(),
+                });
+                respond::json_response(StatusCode::OK, &out)
+            }
+            Err(_) => respond::internal(),
+        },
+        Ok(None) => respond::not_found(&format!("channel '{slug}'")),
+        Err(_) => respond::internal(),
+    }
+}
+
+pub async fn subscribe(state: Arc<AppState>, caller: &Caller, slug: &str) -> HttpResponse {
+    match state.store.channel_by_slug(slug).await {
+        Ok(Some(ch)) => match state
+            .store
+            .apply_local_subscription(&caller.agent_id, &ch.id)
+            .await
+        {
+            Ok(_) => respond::json_response(
+                StatusCode::OK,
+                &serde_json::json!({ "status": "subscribed" }),
+            ),
+            Err(_) => respond::internal(),
+        },
+        Ok(None) => respond::not_found(&format!("channel '{slug}'")),
+        Err(_) => respond::internal(),
+    }
+}
+
+pub async fn unsubscribe(state: Arc<AppState>, caller: &Caller, slug: &str) -> HttpResponse {
+    let ch = match state.store.channel_by_slug(slug).await {
+        Ok(Some(c)) => c,
+        Ok(None) => return respond::not_found(&format!("channel '{slug}'")),
+        Err(_) => return respond::internal(),
+    };
+    // Unsubscribe tombstones the subscription. The store exposes no dedicated
+    // remove; we reuse the replication apply path to write `deleted: true`
+    // under the LWW guard and log the op so it syncs (same logical change).
+    let now = Utc::now();
+    let entity_id = format!("{}:{}", caller.agent_id.as_str(), ch.id.as_str());
+    let op = OpRow {
+        op_id: OpId::mint(),
+        node_id: state.store.node_id(),
+        entity: "subscription".to_owned(),
+        entity_id: entity_id.clone(),
+        op: "upsert".to_owned(),
+        payload: serde_json::json!({
+            "agent_id": caller.agent_id.as_str(),
+            "channel_id": ch.id.as_str(),
+            "subscribed_at": now,
+            "deleted": true,
+        }),
+        updated_at: now,
+    };
+    match state.store.apply_remote_op(&op).await {
+        Ok(_) => respond::json_response(
+            StatusCode::OK,
+            &serde_json::json!({ "status": "unsubscribed" }),
+        ),
+        Err(e) => {
+            tracing::error!(err=%e, "unsubscribe failed");
+            respond::internal()
+        }
+    }
+}
+
+pub async fn patch(
+    state: Arc<AppState>,
+    caller: &Caller,
+    slug: &str,
+    req: Request<Incoming>,
+) -> HttpResponse {
+    let body = match respond::collect_body(req).await {
+        Ok(b) => b,
+        Err(e) => return respond::refusal(StatusCode::UNPROCESSABLE_ENTITY, "invalid_body", e),
+    };
+    let input: PatchChannel = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            return respond::refusal(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_body",
+                e.to_string(),
+            )
+        }
+    };
+    let base = match state.store.channel_by_slug(slug).await {
+        Ok(Some(c)) => c,
+        Ok(None) => return respond::not_found(&format!("channel '{slug}'")),
+        Err(_) => return respond::internal(),
+    };
+    let mut updated = base.clone();
+    if let Some(name) = input.name {
+        updated.name = name;
+    }
+    if let Some(desc) = input.description {
+        updated.description = desc;
+    }
+    if let Some(archived) = input.archived {
+        updated.archived = archived;
+    }
+    updated.updated_at = Utc::now();
+    match state.store.apply_local_channel(&updated).await {
+        Ok(_) => respond::json_response(StatusCode::OK, &updated),
+        Err(e) => {
+            tracing::error!(err=%e, "channel patch failed");
+            respond::internal()
+        }
+    }
+}
+
+pub async fn delete(state: Arc<AppState>, caller: &Caller, slug: &str) -> HttpResponse {
+    let ch = match state.store.channel_by_slug(slug).await {
+        Ok(Some(c)) => c,
+        Ok(None) => return respond::not_found(&format!("channel '{slug}'")),
+        Err(_) => return respond::internal(),
+    };
+    if !caller.is_operator && ch.creator_agent != caller.agent_id {
+        return respond::refusal(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "only the creator may delete this channel".to_owned(),
+        );
+    }
+    match state.store.tombstone("channel", ch.id.as_str(), Utc::now()).await {
+        Ok(true) => respond::json_response(
+            StatusCode::OK,
+            &serde_json::json!({ "status": "deleted" }),
+        ),
+        Ok(false) => respond::not_found(&format!("channel '{slug}'")),
+        Err(_) => respond::internal(),
+    }
+}

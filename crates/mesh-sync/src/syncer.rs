@@ -36,7 +36,9 @@ pub(crate) async fn drain_pages<T, F>(
 ) -> Result<(usize, Option<OpId>), SyncError>
 where
     T: Transport + ?Sized,
-    F: FnMut(&OpRow) -> Result<bool, SyncError>,
+    F: for<'a> FnMut(&'a OpRow) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<bool, SyncError>> + 'a>,
+    >,
 {
     let mut applied_total = 0usize;
     let mut cursor = since.cloned();
@@ -47,7 +49,7 @@ where
         let page_len = page.ops.len();
 
         for op in &page.ops {
-            if apply(op)? {
+            if apply(op).await? {
                 applied_total += 1;
             }
         }
@@ -143,7 +145,7 @@ impl Syncer {
             peer,
             watermark.as_ref(),
             PAGE_LIMIT,
-            |op| Ok(self.store.apply_remote_op(op)?),
+            |op| Box::pin(async move { Ok(self.store.apply_remote_op(op).await?) }),
         )
         .await?;
 
@@ -310,7 +312,7 @@ mod tests {
             },
         ];
         let transport = ScriptedTransport::new(pages);
-        let (applied, wm) = drain_pages(&transport, &peer(), None, PAGE_LIMIT, |_| Ok(true))
+        let (applied, wm) = drain_pages(&transport, &peer(), None, PAGE_LIMIT, |_| Box::pin(async { Ok(true) }))
             .await
             .unwrap();
         assert_eq!(applied, 600);
@@ -324,7 +326,7 @@ mod tests {
             ops: vec![op(1)],
             next: Some(OpId::new("op_1")),
         }]);
-        let (applied, wm) = drain_pages(&transport, &peer(), None, PAGE_LIMIT, |_| Ok(true))
+        let (applied, wm) = drain_pages(&transport, &peer(), None, PAGE_LIMIT, |_| Box::pin(async { Ok(true) }))
             .await
             .unwrap();
         assert_eq!(applied, 1);
@@ -339,7 +341,7 @@ mod tests {
             ops: vec![op(1)],
             next: Some(OpId::new("op_1")),
         }]);
-        let (applied, wm) = drain_pages(&transport, &peer(), None, PAGE_LIMIT, |_| Ok(false))
+        let (applied, wm) = drain_pages(&transport, &peer(), None, PAGE_LIMIT, |_| Box::pin(async { Ok(false) }))
             .await
             .unwrap();
         assert_eq!(applied, 0);
@@ -349,7 +351,7 @@ mod tests {
     #[tokio::test]
     async fn empty_page_applies_nothing_and_keeps_watermark() {
         let transport = ScriptedTransport::new(vec![]);
-        let (applied, wm) = drain_pages(&transport, &peer(), None, PAGE_LIMIT, |_| Ok(true))
+        let (applied, wm) = drain_pages(&transport, &peer(), None, PAGE_LIMIT, |_| Box::pin(async { Ok(true) }))
             .await
             .unwrap();
         assert_eq!(applied, 0);
@@ -365,11 +367,13 @@ mod tests {
         let mut calls = 0;
         let r = drain_pages(&transport, &peer(), None, PAGE_LIMIT, |_| {
             calls += 1;
-            if calls == 2 {
-                Err(SyncError::Decode("boom".into()))
-            } else {
-                Ok(true)
-            }
+            Box::pin(async move {
+                if calls == 2 {
+                    Err(SyncError::Decode("boom".into()))
+                } else {
+                    Ok(true)
+                }
+            })
         })
         .await;
         assert!(r.is_err());

@@ -39,7 +39,7 @@ one channel, one message; two opens are idempotent.
 
 | WP | Invariants | Status | Owner | Notes |
 |---|---|---|---|---|
-| WP-M05 Server | A-2, A-3, A-4, D-2, D-5 | blocked | — | needs M02, M03, M04 |
+| WP-M05 Server | A-2, A-3, A-4, D-2, D-5 | review | Mercury 3 · `ses_dbd1558f3ffeLFVjAk0SW7PXsj` | 13 modules, largest 269. Two listeners, peer auth, send path, delivery worker, SSE, operator inbox. Fixed MsgFilter/OpRow imports (mesh_store, not domain). Awaiting CI. |
 | WP-M07 App | C-1, C-2, C-3, C-4 | blocked | — | needs M05 |
 | WP-M08 Verify | all | blocked | — | last WP |
 

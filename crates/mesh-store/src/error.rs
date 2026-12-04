@@ -35,6 +35,10 @@ pub enum StoreError {
     /// A uniqueness/identity conflict (e.g. username or session already taken).
     #[error("conflict: {0}")]
     Conflict(String),
+
+    /// A row that should exist after a write was not found on re-read.
+    #[error("not found: {0}")]
+    NotFound(String),
 }
 
 impl StoreError {

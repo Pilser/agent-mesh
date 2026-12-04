@@ -21,8 +21,8 @@ Legend: `todo` · `in flight` · `review` · `done` · `blocked`
 
 | WP | Invariants | Status | Owner | Notes |
 |---|---|---|---|---|
-| WP-M01 Domain | P-1, P-2, P-3 | review | hy4-flash-free · `ses_dbd45e6acffe4kJj504YaLb1qo` | 9 modules, 612 lines, largest 175. All required types + tests written (not run). Deviation: notification only requires payload present (object-shape enforced at API boundary). |
-| WP-M02 Store | S-1, S-2, S-3 | review | Mercury 3 · `ses_dbd3af37dffeUmuGTGx13oEhc0` | 10 modules, 1660 lines, largest 273. Hy4 ran out at 4 files; Mercury finished open/repo/tests. Main fixed a truncated fn sig, Lock-on-infallible-lock, and guard/&Connection mismatches. Awaiting CI. |
+| WP-M01 Domain | P-1, P-2, P-3 | done | hy4-flash-free · `ses_dbd45e6acffe4kJj504YaLb1qo` | 9 modules, 612 lines, largest 175. CI green (9 tests). Notification requires a payload; object-shape enforced at the API boundary. |
+| WP-M02 Store | S-1, S-2, S-3 | done | Mercury 3 · `ses_dbd3af37dffeUmuGTGx13oEhc0` | 10 modules, 1660 lines, largest 273. Hy4 ran out at 4 files; Mercury finished open/repo/tests. CI green (10 tests). Fixed truncated fn sig, lock ergonomics, messages.updated_by, S-3 precision. |
 
 **Wave 1 exit:** crate compiles; slug + envelope validation pass; store round-trips one agent,
 one channel, one message; two opens are idempotent.
@@ -31,17 +31,20 @@ one channel, one message; two opens are idempotent.
 
 | WP | Invariants | Status | Owner | Notes |
 |---|---|---|---|---|
-| WP-M03 OpenCode | D-1, D-4, C-4 | review | hy4-flash-free · `ses_dbd41f2cfffevAw6oIU3Qxsnoh` | 6 modules, 566 lines, largest 317 (tests). Loopback pinned, proxy disabled, session id path-escaped, 2xx=admitted, no body parse. |
-| WP-M04 Sync | S-4, S-5 | review | Mercury 3 · `ses_dbd1f5893ffesd0Exg51qJEQ5A` | 6 modules, largest 378. Transport trait + ReqwestTransport, drain pages of 500, per-peer backoff w/ jitter, fire-and-forget push. Watermark persistence is a TODO hook (in-memory now). Awaiting CI. |
-| WP-M06 UI | A-1 | review | hy4-flash-free · `ses_dbd45e6a7ffeNom3S5KXke8MzW` | 6 files, largest 255. ES modules (api.js/render.js/app.js), no build step, routes audited in one file. |
+| WP-M03 OpenCode | D-1, D-4, C-4 | done | hy4-flash-free · `ses_dbd41f2cfffevAw6oIU3Qxsnoh` | 6 modules, 566 lines, largest 317 (tests). CI green (6 tests). Loopback pinned, proxy disabled, session id escaped, 2xx=admitted. Fixed the double-slash URL. |
+| WP-M04 Sync | S-4, S-5 | done | Mercury 3 · `ses_dbd1f5893ffesd0Exg51qJEQ5A` | 6 modules, largest 378. CI green. Transport trait + ReqwestTransport, drain pages of 500, per-peer backoff, fire-and-forget push. Watermark persistence is a TODO hook (in-memory). |
+| WP-M06 UI | A-1 | done | hy4-flash-free · `ses_dbd45e6a7ffeNom3S5KXke8MzW` | 6 files, largest 255. ES modules, no build step, routes audited in one file. |
 
 ## Wave 3 — integration (serial)
 
 | WP | Invariants | Status | Owner | Notes |
 |---|---|---|---|---|
-| WP-M05 Server | A-2, A-3, A-4, D-2, D-5 | review | Mercury 3 · `ses_dbd1558f3ffeLFVjAk0SW7PXsj` | 13 modules, largest 269. Two listeners, peer auth, send path, delivery worker, SSE, operator inbox. Fixed MsgFilter/OpRow imports (mesh_store, not domain). Awaiting CI. |
-| WP-M07 App | C-1, C-2, C-3, C-4 | blocked | — | needs M05 |
-| WP-M08 Verify | all | blocked | — | last WP |
+| WP-M05 Server | A-2, A-3, A-4, D-2, D-5 | done | Mercury 3 · `ses_dbd1558f3ffeLFVjAk0SW7PXsj` | 13 modules, largest 269. CI green: two listeners, peer auth, send path, delivery worker, SSE, operator inbox. |
+| WP-M07 App | C-1, C-2, C-3, C-4 | done | Mercury 3 · `ses_dbd0e3801ffeqYxhnr5zYPdCtp` | 6 modules, largest 260. CLI + hand-rolled MCP (6 tools); serve is the only DB opener. CI green. |
+| WP-M08 Verify | all | done | Mercury 3 · `ses_dbd0e37fdffetCmg4o70exHrl1` | mesh-verify binary + MUTATION.md; real loopback/store scenarios. CI green. |
+
+**Wave 3 exit:** CI `task=all` green — release binary built and uploaded, workspace check clean,
+46 tests passing (run `47438619685`).
 
 ---
 

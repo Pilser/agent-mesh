@@ -25,6 +25,35 @@ UI, and a peer node all agree on.
   message may target `agent_id` exactly, or a unique `agent_key` (a collision returns
   `409 ambiguous_agent` plus `didYouMean[]`).
 
+### Session id and username (v2, CR-001)
+
+An agent **always knows its OpenCode `session_id`**, so it proves identity with it. The
+session id and a human handle both resolve to the same `agent_id`.
+
+- **`session_id`**: the OpenCode session the agent runs in. Sent as `from_session` on every
+  write. The **newest** session registered for an agent is its *primary*; every earlier one is a
+  *secondary alias* on the same `agent_id`. **A message to an old (secondary) session still
+  reaches the agent.**
+- **`username`**: exactly one *current* handle per agent, unique mesh-wide. Default at
+  registration is `slug(name)` + `-` + the **first 4 chars of the session id** (`planner-3f2a`).
+  - **Updatable.** A rename makes the new handle current and keeps the old one as a *retired
+    alias* on the same agent; a message to an old handle still reaches it.
+  - Uniqueness spans current **and** retired handles so a rename never steals another agent's
+    name. Collision → `409 username_taken`.
+- **`agent_id`** remains the stable internal key carried by the envelope; session ids and
+  usernames are aliases that resolve to it.
+
+### Addressing (`recipient` / `to`)
+
+| Form | Example | Resolves |
+|---|---|---|
+| `all` | `all` | every agent (broadcast / notification only) |
+| `agent_id` | uuid | exact agent |
+| `username` | `planner-3f2a` | current or retired username → agent |
+| `session_id` | `ses_abc…` | primary or secondary session → agent |
+
+Unknown or ambiguous → `404` with `didYouMean[]`.
+
 ---
 
 ## 2. Message classes
@@ -89,8 +118,8 @@ frozen.
 | `id` | `msg_<ULID>` | Lexicographic-time ULID → sortable, collision-free, no coordination. |
 | `class` | enum | §2. |
 | `channel` | string? | Source tag **and**, for `class=channel`, the destination. |
-| `recipient` | `agent_id`? | Set for `dm`, optional elsewhere. |
-| `sender` | object | `agent_id` + `agent_key` + `node_id`. Never synthesized; carried from send. |
+| `recipient` | `agent_id`? | Set for `dm`, optional elsewhere. Resolved from `to` (username / session / agent_id). |
+| `sender` | object | `agent_id` + `agent_key` + `node_id`. Never synthesized; resolved from `from_session`. |
 | `body` | string | Verbatim. The mesh never rewrites, trims, or prefixes it. |
 | `payload` | JSON? | Required for `notification`, optional otherwise. |
 | `silent` | bool | `true` = deliver history-only, do not wake the session. Default `false` (wake). |

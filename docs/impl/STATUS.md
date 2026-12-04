@@ -61,6 +61,7 @@ Found while planning; each is checked by M08 rather than trusted.
 | RSK-005 | Remote OpenCode version drift (V2 vs V1). | M03 is V2-only; a V1 adapter is a later crate, not a branch here. |
 | RSK-006 | cloudflared could accidentally expose `/peer/*`. | Peer API is a separate port the tunnel never targets (`config.md` §6). |
 | RSK-007 | `turso` toolchain pin (engram hit a 0.8.4 break on stable). | Pin the toolchain the reference builds green on; re-verify before floating. |
+| RSK-008 | CR-001 identity v2 (session proof, username, aliases) is a schema change. | v2 adds `usernames` + `session_aliases`; `agents` gains `username`. Old `agent_id` addressing still resolves. |
 
 ## How to update this file
 

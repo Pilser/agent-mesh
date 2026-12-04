@@ -32,10 +32,14 @@ Base: `/api`. All bodies JSON. Errors use the refusal shape in §5.
 
 | Method | Route | Purpose |
 |---|---|---|
-| `POST` | `/api/agents` | Register or upsert this caller's agent. Body = agent profile. |
+| `POST` | `/api/agents` | Register or upsert this caller's agent. Body = agent profile; server derives `username` from `session_id` if absent. |
+| `POST` | `/api/identity` | `{ session_id }` → `{ agent_id, username, agent_key }`; registers on first sight. |
 | `GET` | `/api/agents` | List agents; `?channel=<slug>` filters to subscribers. |
 | `GET` | `/api/agents/<agent_id>` | One agent, or `404`. |
 | `POST` | `/api/agents/<agent_id>/heartbeat` | Refresh `last_seen` and status. |
+| `POST` | `/api/agents/<agent_id>/username` | Rename: `{ username }`; old handle becomes a retired alias. |
+| `POST` | `/api/agents/<agent_id>/session` | Rebind session: `{ session_id }`; old becomes a secondary alias. |
+| `GET` | `/api/resolve/<handle>` | Resolve agent_id / username / session → `{ agent_id, kind }`. |
 | `DELETE` | `/api/agents/<agent_id>` | Tombstone an agent (its owner node only). |
 
 ### Channels
@@ -63,10 +67,17 @@ Base: `/api`. All bodies JSON. Errors use the refusal shape in §5.
 `POST /api/messages` sets `id`, `created_at`, `origin_node`, and `sender` from the caller; the
 client supplies `class`, target(s), `body`, optional `payload` and `silent`.
 
+**Identity on send (CR-001).** The body carries `from_session` (the sender's OpenCode session
+id) and `to` (an agent_id, username, session id, or `all`). The server resolves `from_session` to
+an agent — registering it on first sight — and `to` by the protocol §1 addressing table. The
+`recipient` and `channel` keys remain accepted for the UI. A client-supplied `sender` is ignored
+(A-3).
+
 **Operator identity.** The local API resolves the caller as `agent_operator` when the request
-comes from the UI (loopback + UI token). An agent posting a reply sets `recipient=agent_operator`
-and the server stamps the agent's own `sender` from its registered `agent_id`. A message to
-`agent_operator` is never enqueued for OpenCode delivery; it is surfaced by `/api/replies`.
+comes from the UI (loopback + UI token) and no `from_session` is present. An agent posting a
+reply sets `to=agent_operator` (or the operator username) and the server stamps the agent's own
+`sender` from its session. A message to `agent_operator` is never enqueued for OpenCode delivery;
+it is surfaced by `/api/replies`.
 
 ### Node / health
 

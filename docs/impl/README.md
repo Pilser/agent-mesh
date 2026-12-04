@@ -67,6 +67,10 @@ Tests carry `// invariant: <id>`. A test that does not name an invariant is not 
 | **P-1** | An invalid channel slug is rejected with a named refusal, never rewritten | M01 |
 | **P-2** | Every message has exactly one class, and its class↔target rule holds | M01 |
 | **P-3** | The server mints `id`, `sender`, `created_at`; a client value is ignored | M01, M05 |
+| **P-4** | A sender is proven by `from_session`; the server resolves it to one agent | M05 |
+| **P-5** | A rename retires the old username as an alias; messages to it still reach the agent | M02, M05 |
+| **P-6** | A rebound session retires the old session as an alias; it still receives | M02, M05 |
+| **P-7** | Usernames are unique across current *and* retired handles (`409 username_taken`) | M02 |
 | **S-1** | Two nodes that have exchanged all ops hold identical entity tables | M02, M08 |
 | **S-2** | Applying the same op twice changes nothing the second time | M02 |
 | **S-3** | A write that loses LWW is never logged and never propagated | M02, M04 |

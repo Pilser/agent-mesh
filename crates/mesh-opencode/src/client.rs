@@ -120,7 +120,7 @@ pub(crate) fn endpoint_url(host: &str, port: u16, session_id: &str) -> Result<Ur
     if !is_loopback_host(host) {
         return Err(format!("refusing non-loopback OpenCode host: {host}"));
     }
-    let mut url = Url::parse(&format!("http://{host}:{port}/api/session/"))
+    let mut url = Url::parse(&format!("http://{host}:{port}/api/session"))
         .map_err(|err| format!("invalid OpenCode endpoint: {err}"))?;
     url.path_segments_mut()
         .map_err(|_| "OpenCode endpoint cannot be a base".to_owned())?

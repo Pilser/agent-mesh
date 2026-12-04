@@ -22,7 +22,7 @@ Legend: `todo` · `in flight` · `review` · `done` · `blocked`
 | WP | Invariants | Status | Owner | Notes |
 |---|---|---|---|---|
 | WP-M01 Domain | P-1, P-2, P-3 | review | hy4-flash-free · `ses_dbd45e6acffe4kJj504YaLb1qo` | 9 modules, 612 lines, largest 175. All required types + tests written (not run). Deviation: notification only requires payload present (object-shape enforced at API boundary). |
-| WP-M02 Store | S-1, S-2, S-3 | in flight | hy4-flash-free · `ses_dbd41f2d4ffej1qWfuhDHqg0Mu` | launched |
+| WP-M02 Store | S-1, S-2, S-3 | in flight | Mercury 3 · `ses_dbd3af37dffeUmuGTGx13oEhc0` | Hy4 ran out of credit after error/schema/migrate/convert; resumed on Mercury 3 to add open/repo/tests. |
 
 **Wave 1 exit:** crate compiles; slug + envelope validation pass; store round-trips one agent,
 one channel, one message; two opens are idempotent.

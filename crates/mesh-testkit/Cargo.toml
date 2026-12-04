@@ -1,0 +1,24 @@
+[package]
+name = "mesh-testkit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "mesh-verify"
+path = "src/main.rs"
+
+[dependencies]
+mesh-domain.workspace = true
+mesh-store.workspace = true
+mesh-sync.workspace = true
+mesh-opencode.workspace = true
+mesh-server.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+chrono.workspace = true

@@ -1,0 +1,14 @@
+target/
+**/*.rs.bk
+
+# Runtime state, never committed.
+mesh.db
+mesh.db-shm
+mesh.db-wal
+node_identity.json
+peers.json
+*.sock
+
+# Deployment-local secrets and binaries.
+deploy/.env
+deploy/bin/

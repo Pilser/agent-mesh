@@ -1,0 +1,73 @@
+# STATUS — live ledger
+
+Updated by the orchestrator after every WP handoff. **This is the only file that changes during
+the build.** The WP docs are static once written; their handoff notes record what actually landed.
+
+Legend: `todo` · `in flight` · `review` · `done` · `blocked`
+
+---
+
+## Wave 0 — contracts
+
+| Item | Status | Notes |
+|---|---|---|
+| `protocol.md` | **done** | Ids, envelope, four classes, channel lifecycle, validation caps. |
+| `sync.md` | **done** | Full-mesh topology, op-log, LWW + tombstones, watermarks, `/peer/ops` shape. |
+| `delivery.md` | **done** | OpenCode V2 wire, rendering, delivery states, cross-node derivation. |
+| `api.md` | **done** | Local + peer routes, auth, SSE, refusal shape. |
+| `config.md` | **done** | Every env var/path, Tailscale + cloudflared posture, startup refusals. |
+
+## Wave 1 — foundations (serial)
+
+| WP | Invariants | Status | Owner | Notes |
+|---|---|---|---|---|
+| WP-M01 Domain | P-1, P-2, P-3 | todo | — | — |
+| WP-M02 Store | S-1, S-2, S-3 | blocked | — | needs M01 |
+
+**Wave 1 exit:** crate compiles; slug + envelope validation pass; store round-trips one agent,
+one channel, one message; two opens are idempotent.
+
+## Wave 2 — capability (parallel)
+
+| WP | Invariants | Status | Owner | Notes |
+|---|---|---|---|---|
+| WP-M03 OpenCode | D-1, D-4, C-4 | blocked | — | needs M01 |
+| WP-M04 Sync | S-4, S-5 | blocked | — | needs M01, M02 |
+| WP-M06 UI | A-1 | todo | — | independent (static) |
+
+## Wave 3 — integration (serial)
+
+| WP | Invariants | Status | Owner | Notes |
+|---|---|---|---|---|
+| WP-M05 Server | A-2, A-3, A-4, D-2 | blocked | — | needs M02, M03, M04 |
+| WP-M07 App | C-1, C-2, C-3, C-4 | blocked | — | needs M05 |
+| WP-M08 Verify | all | blocked | — | last WP |
+
+---
+
+## Known risks to verify, not assume
+
+Found while planning; each is checked by M08 rather than trusted.
+
+| ID | Risk | Response |
+|---|---|---|
+| RSK-001 | Full mesh N² pushes look "instant" but a slow peer could stall a synchronous push. | Push is fire-and-forget; pull timer is the real drain (M04). |
+| RSK-002 | Delivery intents accidentally synced would double-deliver. | `deliveries` has no sync path; M08 scenario 2 asserts one delivery per subscriber. |
+| RSK-003 | LWW tiebreak needs the author `node_id` stored locally. | Add `updated_by` to every LWW entity table (M02). |
+| RSK-004 | A node offline past tombstone TTL could resurrect a deleted channel. | `/peer/snapshot` recovery; M08 scenario 6 (S-5). |
+| RSK-005 | Remote OpenCode version drift (V2 vs V1). | M03 is V2-only; a V1 adapter is a later crate, not a branch here. |
+| RSK-006 | cloudflared could accidentally expose `/peer/*`. | Peer API is a separate port the tunnel never targets (`config.md` §6). |
+| RSK-007 | `turso` toolchain pin (engram hit a 0.8.4 break on stable). | Pin the toolchain the reference builds green on; re-verify before floating. |
+
+## How to update this file
+
+After a WP handoff:
+
+1. Set that WP's `Status` to `review` (or `done` once acceptance passes).
+2. Fill `Owner` with the agent/model that did it.
+3. Put the **result** in `Notes`, not a summary: "13 tests green; one delivery per subscriber".
+4. If the WP raised a CR or found a risk, add it to the risk table.
+5. If a downstream WP is unblocked, flip it from `blocked` to `todo`.
+
+Do not rewrite WP docs during the build. Handoff notes go in the WP's own `## Handoff note`,
+appended — never replacing the plan.

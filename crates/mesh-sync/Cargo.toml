@@ -1,0 +1,17 @@
+[package]
+name = "mesh-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+mesh-domain.workspace = true
+mesh-store.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+tracing.workspace = true

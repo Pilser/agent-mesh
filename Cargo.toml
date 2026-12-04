@@ -1,0 +1,76 @@
+[workspace]
+members = [
+    "crates/mesh-domain",
+    "crates/mesh-store",
+    "crates/mesh-opencode",
+    "crates/mesh-sync",
+    "crates/mesh-server",
+    "crates/mesh-app",
+    "crates/mesh-testkit",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+# WP-M01: pure types every other crate consumes.
+mesh-domain = { path = "crates/mesh-domain" }
+# WP-M02: the node's Turso replica. The first consumer of the domain crate.
+mesh-store = { path = "crates/mesh-store" }
+# WP-M03: the only crate that speaks OpenCode.
+mesh-opencode = { path = "crates/mesh-opencode" }
+# WP-M04: convergence — op-log exchange.
+mesh-sync = { path = "crates/mesh-sync" }
+# WP-M05: the local + peer HTTP API.
+mesh-server = { path = "crates/mesh-server" }
+# WP-M07: the binary. Wiring only; owns no behaviour the crates above lack.
+mesh-app = { path = "crates/mesh-app" }
+# WP-M08: the verification harness. A binary crate; nothing depends on it.
+mesh-testkit = { path = "crates/mesh-testkit" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+ulid = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "io-util", "fs", "sync", "signal"] }
+
+# WP-M03/M05: HTTP server + client. `rustls-tls` keeps the mesh free of a system
+# OpenSSL dependency; `hyper-util` supplies the vetted `TokioIo` adapter.
+hyper = { version = "1", default-features = false, features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+# WP-M07: CLI + logging.
+clap = { version = "4", features = ["derive", "env"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+dotenvy = "0.15"
+
+# Transitive pin carried over from engram-harness: `zstd 0.13.5` hard-requires a
+# `zstd-safe` that fails to build against current `zstd-sys`. `0.13.3` resolves to
+# the pair the reference builds green on. Remove only after verifying a newer
+# pair compiles.
+zstd = "=0.13.3"
+
+[workspace.lints.rust]
+# The one permitted `unsafe` would be a hyper IO adapter, mirroring
+# engram-harness-docker/src/ready.rs. None is expected in v1; if one appears it
+# carries a SAFETY comment naming the contract.
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+all = "warn"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+debug = false

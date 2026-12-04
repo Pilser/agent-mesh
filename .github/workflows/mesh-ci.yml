@@ -1,0 +1,102 @@
+name: mesh-ci
+
+# One command per dispatch. Nothing else runs.
+#
+#   gh workflow run mesh-ci.yml -f task=check
+#   gh workflow run mesh-ci.yml -f task=check  -f package=mesh-store
+#   gh workflow run mesh-ci.yml -f task=test
+#   gh workflow run mesh-ci.yml -f task=test   -f package=mesh-store
+#   gh workflow run mesh-ci.yml -f task=release
+#   gh workflow run mesh-ci.yml -f task=all
+#
+# On push / PR the default gate is `check` for the whole workspace.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: What to run
+        type: choice
+        options: [check, test, release, all]
+        default: check
+      package:
+        description: Optional crate for check/test (e.g. mesh-store). Empty = workspace.
+        type: string
+        default: ""
+
+concurrency:
+  group: mesh-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  verify:
+    name: ${{ github.event.inputs.task || 'check' }}${{ github.event.inputs.package && format(' ({0})', github.event.inputs.package) || '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # rust-toolchain.toml pins 1.99.1 (the version turso_core builds green on).
+      # rustup honours that file on the first cargo call and installs it.
+      - name: Toolchain
+        run: |
+          rustup show active-toolchain
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mesh-ci
+
+      - name: Resolve task
+        id: task
+        run: |
+          echo "task=${{ github.event.inputs.task || 'check' }}" >> "$GITHUB_OUTPUT"
+          echo "package=${{ github.event.inputs.package }}" >> "$GITHUB_OUTPUT"
+
+      # ---------------------------------------------------------------- check
+      - name: cargo check (workspace)
+        if: steps.task.outputs.task == 'check' && steps.task.outputs.package == ''
+        run: cargo check --workspace --all-targets
+
+      - name: cargo check (package)
+        if: steps.task.outputs.task == 'check' && steps.task.outputs.package != ''
+        run: cargo check -p "${{ steps.task.outputs.package }}" --all-targets
+
+      # ----------------------------------------------------------------- test
+      - name: cargo test (workspace)
+        if: steps.task.outputs.task == 'test' && steps.task.outputs.package == ''
+        run: cargo test --workspace
+
+      - name: cargo test (package)
+        if: steps.task.outputs.task == 'test' && steps.task.outputs.package != ''
+        run: cargo test -p "${{ steps.task.outputs.package }}"
+
+      # -------------------------------------------------------------- release
+      # Exactly one release build: the `mesh` binary. Nothing else.
+      - name: cargo build --release
+        if: steps.task.outputs.task == 'release' || steps.task.outputs.task == 'all'
+        run: cargo build --release --bin mesh -p mesh-app
+
+      # ------------------------------------------------------------------ all
+      - name: cargo check (all)
+        if: steps.task.outputs.task == 'all'
+        run: cargo check --workspace --all-targets
+
+      - name: cargo test (all)
+        if: steps.task.outputs.task == 'all'
+        run: cargo test --workspace
+
+      - name: Upload release binary
+        if: steps.task.outputs.task == 'release' || steps.task.outputs.task == 'all'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mesh-release
+          path: target/release/mesh
+          if-no-files-found: error

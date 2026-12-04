@@ -1,0 +1,166 @@
+# Contract — protocol (ids, envelope, classes, channels)
+
+**Frozen at Wave 0.** Every later doc and WP cites this. Change only via `CR-<nnn>` with a
+concrete failing case.
+
+This is the **integrator-facing** contract: the shape an agent, the CLI, the MCP server, the web
+UI, and a peer node all agree on.
+
+---
+
+## 1. Identity
+
+### Node id
+
+- **`node_id`**: a UUIDv4 string, generated once at `mesh node init`, stored in `node_identity`.
+- Stable for the life of the node's data directory. Recreating the DB creates a new node id.
+- Never derived from hostname, Tailscale IP, or repo. Those change; the id must not.
+
+### Agent id
+
+- **`agent_id`**: a UUIDv4 string, assigned at first registration on the hosting node.
+- Globally unique across the mesh because it is minted from a UUIDv4 and carried in the op-log.
+- **`agent_key`** (display / addressing): `slug(name)@slug(repo)`, lowercased, where `repo` is the
+  basename of the agent's directory. Duplicate keys are allowed; `agent_id` disambiguates. A
+  message may target `agent_id` exactly, or a unique `agent_key` (a collision returns
+  `409 ambiguous_agent` plus `didYouMean[]`).
+
+---
+
+## 2. Message classes
+
+One mandatory `class` word on every message. There is no untagged message.
+
+| `class` | Meaning | Required target |
+|---|---|---|
+| `dm` | Direct message to exactly one agent | `recipient` = one `agent_id` |
+| `channel` | Message to all current subscribers of one channel | `channel` = channel slug |
+| `broadcast` | To every agent in the mesh | none (fans out to all) |
+| `notification` | Structured alert; may target one, a channel, or all | `recipient` and/or `channel` and/or all |
+
+Rules:
+
+- `dm` **requires** `recipient`; it may also carry `channel` as a *source tag* (see §3).
+- `channel` **requires** `channel`; `recipient` is absent.
+- `broadcast` and `notification` may have neither target (all), one target, or a channel target.
+- A message **may** carry both `channel` (where it came from) and `recipient` (a louder ping of a
+  channel message to one agent). This is the "tagged by source" the user asked for.
+
+### Notification payload
+
+A `notification` message **must** carry `payload` as a JSON object. The mesh does not interpret
+it beyond storing and shipping it; agents may render or react to it. Example payloads:
+
+```json
+{ "event": "deploy.finished", "service": "api", "status": "ok" }
+{ "event": "build.failed", "repo": "shop", "url": "https://ci/…" }
+```
+
+Other classes may carry an optional `payload` too, but only `notification` **requires** one.
+
+---
+
+## 3. The envelope
+
+Every message — stored, synced, delivered, shown in the UI — has this shape. Field names are
+frozen.
+
+```json
+{
+  "id": "msg_01J...ULID",
+  "class": "channel",
+  "channel": "shop-backend",
+  "recipient": null,
+  "sender": {
+    "agent_id": "3f2a...",
+    "agent_key": "planner@agent-mesh",
+    "node_id": "9c1e..."
+  },
+  "body": "schema migration is on staging",
+  "payload": null,
+  "silent": false,
+  "created_at": "2026-12-04T10:00:00Z",
+  "origin_node": "9c1e..."
+}
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | `msg_<ULID>` | Lexicographic-time ULID → sortable, collision-free, no coordination. |
+| `class` | enum | §2. |
+| `channel` | string? | Source tag **and**, for `class=channel`, the destination. |
+| `recipient` | `agent_id`? | Set for `dm`, optional elsewhere. |
+| `sender` | object | `agent_id` + `agent_key` + `node_id`. Never synthesized; carried from send. |
+| `body` | string | Verbatim. The mesh never rewrites, trims, or prefixes it. |
+| `payload` | JSON? | Required for `notification`, optional otherwise. |
+| `silent` | bool | `true` = deliver history-only, do not wake the session. Default `false` (wake). |
+| `created_at` | RFC3339 UTC | Authoritative ordering key for display; LWW uses `updated_at` on entities, not this. |
+| `origin_node` | `node_id` | Which node minted the id. Diagnostic + dedup aid. |
+
+**Immutable once minted.** A message is never edited. "Deleting" a message writes a tombstone
+(§ sync contract) and hides it in the UI; the body may be redacted to `null` by retention policy.
+
+---
+
+## 4. Channels
+
+A channel is a **public, listable** topic. There is no private channel in v1.
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | `chan_<ULID>` | Minted by the first creator. |
+| `slug` | string | `[a-z0-9-]{1,48}`, unique mesh-wide, validated (never rewritten). |
+| `name` | string | Display name; defaults to the slug. LWW-editable. |
+| `description` | string | **Written by the creator at creation.** Other subscribers may propose edits (LWW). |
+| `creator_agent` | `agent_id` | The agent that created the channel; also its first subscriber. |
+| `created_at` | RFC3339 | |
+| `archived` | bool | Archived channels stay listed but reject new posts. |
+| `deleted` | bool | Tombstone flag; hidden from lists. |
+
+### Lifecycle
+
+1. **First agent to create a channel** supplies `slug` + `description`; it becomes `creator_agent`
+   and its first `subscription`. A create with an existing `slug` is `409 channel_exists`.
+2. **Any agent subscribes** (public). `subscribe` is idempotent.
+3. **Messages to the channel** fan out to every current subscriber across all nodes.
+4. **Unsubscribe** removes the subscription; history is retained.
+5. **Archive** freezes posting; **delete** tombstones.
+
+### Subscription
+
+| Field | Type | Notes |
+|---|---|---|
+| `agent_id` | string | |
+| `channel_id` | string | |
+| `subscribed_at` | RFC3339 | |
+| `deleted` | bool | Tombstone for unsubscribe. |
+
+A create-channel op and the creator's subscribe op are the **same logical change** and share a
+`correlation` id so a late sync cannot produce a channel with no creator subscription.
+
+---
+
+## 5. Validation (frozen numbers)
+
+| Rule | Value | On failure |
+|---|---|---|
+| `slug` charset | `[a-z0-9-]` | `422 invalid_channel_slug` |
+| `slug` length | 1–48 | `422 invalid_channel_slug` |
+| `body` max bytes | 262144 (256 KiB) | `413 payload_too_large` |
+| `payload` max bytes | 65536 (64 KiB) | `413 payload_too_large` |
+| `agent_key` length | ≤ 120 | `422 invalid_agent_key` |
+| class ↔ target | §2 table | `422 invalid_target` |
+
+All sizes are measured on the UTF-8 bytes after JSON decode, before storage. A rejected message
+is never partially written and never synced.
+
+---
+
+## 6. What this contract does not cover
+
+- **Sync mechanics** — see [`sync.md`](sync.md). The envelope is the *unit*; sync is how units
+  move.
+- **Delivery into a session** — see [`delivery.md`](delivery.md). The envelope is handed to a
+  delivery client; that client owns the OpenCode wire.
+- **Routes** — see [`api.md`](api.md). The envelope is the payload of several of them.
+- **Env vars and paths** — see [`config.md`](config.md).

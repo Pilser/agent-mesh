@@ -1,0 +1,17 @@
+[package]
+name = "mesh-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+mesh-domain.workspace = true
+turso = "0.8"
+tokio.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+ulid.workspace = true

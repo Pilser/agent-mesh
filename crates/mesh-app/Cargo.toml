@@ -1,0 +1,27 @@
+[package]
+name = "mesh-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "mesh"
+path = "src/main.rs"
+
+[dependencies]
+mesh-domain.workspace = true
+mesh-store.workspace = true
+mesh-server.workspace = true
+mesh-sync.workspace = true
+mesh-opencode.workspace = true
+tokio.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+dotenvy.workspace = true

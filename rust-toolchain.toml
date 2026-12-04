@@ -1,0 +1,7 @@
+[toolchain]
+# Pinned to the version the reference `engram-harness` builds `turso_core` green on.
+# `turso_core` 0.8.4 does not compile on current stable (E0308 in its own fts code).
+# Do not float to `stable` without re-verifying; see
+# engram-harness/docs/impl/WP-H02-store.md (Toolchain pin).
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]

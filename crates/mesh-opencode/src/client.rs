@@ -1,8 +1,9 @@
 //! The V2 HTTP client: one POST, loopback only, no retries, no body parsing.
 
 use mesh_domain::Envelope;
-use reqwest::{Client, Url};
+use reqwest::{Client, RequestBuilder, Url};
 use serde::Serialize;
+use serde_json::{json, Value};
 
 use crate::{render_envelope, DeliveryTarget, Outcome};
 
@@ -43,7 +44,7 @@ impl DeliveryClient {
     /// `Outcome::Failed`. The response body is never read or parsed; any 2xx is
     /// `Admitted` (D-3). The worker, not this method, owns retry/backoff.
     pub async fn deliver(&self, env: &Envelope, t: &DeliveryTarget) -> Outcome {
-        let url = match endpoint_url(LOOPBACK_HOST, t.port, &t.session_id) {
+        let url = match endpoint_url(LOOPBACK_HOST, t.port, &t.session_id, "prompt") {
             Ok(url) => url,
             Err(error) => return Outcome::Failed { status: None, error },
         };
@@ -53,19 +54,8 @@ impl DeliveryClient {
             delivery: delivery_mode(env.silent),
         };
 
-        let mut request = self.http.post(url).json(&body);
-        if let Some(password) = t
-            .password
-            .as_deref()
-            .filter(|password| !password.trim().is_empty())
-        {
-            let username = if t.username.trim().is_empty() {
-                DEFAULT_USERNAME
-            } else {
-                t.username.as_str()
-            };
-            request = request.basic_auth(username, Some(password));
-        }
+        let request = self.http.post(url).json(&body);
+        let request = self.basic_auth_request(request, t);
 
         let response = match request.send().await {
             Ok(response) => response,
@@ -88,9 +78,102 @@ impl DeliveryClient {
         }
     }
 
+    /// Interrupt a running turn: `POST /api/session/{id}/interrupt` with an empty
+    /// `{}` JSON body. Exactly one request, never retried, never panics.
+    ///
+    /// A 2xx (the server answers `{"interrupted":true}`) is `Admitted`; anything
+    /// else — non-2xx or transport error — is `Failed`. An already-idle session
+    /// is not an error; it just reports `interrupted:false` (I-1).
+    pub async fn interrupt(&self, t: &DeliveryTarget) -> Outcome {
+        let url = match endpoint_url(LOOPBACK_HOST, t.port, &t.session_id, "interrupt") {
+            Ok(url) => url,
+            Err(error) => return Outcome::Failed { status: None, error },
+        };
+
+        let request = self.http.post(url).json(&json!({}));
+        let request = self.basic_auth_request(request, t);
+
+        let response = match request.send().await {
+            Ok(response) => response,
+            Err(err) => {
+                return Outcome::Failed {
+                    status: err.status().map(|status| status.as_u16()),
+                    error: format!("OpenCode interrupt failed: {err}"),
+                }
+            }
+        };
+
+        let status = response.status().as_u16();
+        if (200..=299).contains(&status) {
+            Outcome::Admitted { status }
+        } else {
+            Outcome::Failed {
+                status: Some(status),
+                error: format!("OpenCode returned HTTP {status}"),
+            }
+        }
+    }
+
+    /// Ask whether a session is idle: `GET /api/session/{id}` and inspect
+    /// `data.time.busy` / `data.time.idle`.
+    ///
+    /// Returns `Some(true)` when `idle > busy` or `busy` is null, `Some(false)`
+    /// when `busy >= idle`, and `None` on any transport/parse error or a missing
+    /// or non-numeric field. Used by the wake worker to avoid starting a second
+    /// concurrent turn.
+    pub async fn is_idle(&self, t: &DeliveryTarget) -> Option<bool> {
+        let url = match endpoint_url(LOOPBACK_HOST, t.port, &t.session_id, "") {
+            Ok(url) => url,
+            Err(_) => return None,
+        };
+
+        let request = self.http.get(url);
+        let request = self.basic_auth_request(request, t);
+
+        let response = match request.send().await {
+            Ok(response) => response,
+            Err(_) => return None,
+        };
+        if !response.status().is_success() {
+            return None;
+        }
+
+        let body: Value = match response.json().await {
+            Ok(body) => body,
+            Err(_) => return None,
+        };
+
+        let time = body.get("data")?.get("time")?;
+        let busy = time.get("busy").and_then(Value::as_f64);
+        let idle = time.get("idle").and_then(Value::as_f64);
+
+        match (busy, idle) {
+            (None, _) => Some(true),
+            (_, None) => None,
+            (Some(busy), Some(idle)) => Some(idle > busy),
+        }
+    }
+
     /// The exact text that will be sent — pure and byte-checked by tests.
     pub fn render(env: &Envelope) -> String {
         render_envelope(env)
+    }
+
+    /// Attach Basic auth from `t` only when a non-blank password is set (C-4).
+    fn basic_auth_request(&self, request: RequestBuilder, t: &DeliveryTarget) -> RequestBuilder {
+        if let Some(password) = t
+            .password
+            .as_deref()
+            .filter(|password| !password.trim().is_empty())
+        {
+            let username = if t.username.trim().is_empty() {
+                DEFAULT_USERNAME
+            } else {
+                t.username.as_str()
+            };
+            return request.basic_auth(username, Some(password));
+        }
+        request
     }
 }
 
@@ -118,17 +201,24 @@ fn is_loopback_host(host: &str) -> bool {
     host.eq_ignore_ascii_case("127.0.0.1") || host.eq_ignore_ascii_case("localhost")
 }
 
-/// Build the prompt URL. `host` is checked before parse/dial; the session id is
+/// Build a session URL. `host` is checked before parse/dial; the session id is
 /// pushed as a single path segment so it cannot escape the path or change host.
-pub(crate) fn endpoint_url(host: &str, port: u16, session_id: &str) -> Result<Url, String> {
+/// `suffix` (`"prompt"`, `"interrupt"`, or `""` for the bare session) is the
+/// final path segment, added only when non-empty.
+pub(crate) fn endpoint_url(host: &str, port: u16, session_id: &str, suffix: &str) -> Result<Url, String> {
     if !is_loopback_host(host) {
         return Err(format!("refusing non-loopback OpenCode host: {host}"));
     }
     let mut url = Url::parse(&format!("http://{host}:{port}/api/session"))
         .map_err(|err| format!("invalid OpenCode endpoint: {err}"))?;
-    url.path_segments_mut()
-        .map_err(|_| "OpenCode endpoint cannot be a base".to_owned())?
-        .push(session_id)
-        .push("prompt");
+    {
+        let mut segments = url
+            .path_segments_mut()
+            .map_err(|_| "OpenCode endpoint cannot be a base".to_owned())?;
+        segments.push(session_id);
+        if !suffix.is_empty() {
+            segments.push(suffix);
+        }
+    }
     Ok(url)
 }

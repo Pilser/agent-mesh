@@ -84,7 +84,39 @@ verified.
 - To trigger real execution from the mesh, spawn `opencode run -s <sid> …` (headless). This is the
   bridge between "message delivered" and "task executed".
 
-## 5. Follow-ups this research implies
+## 5. Concurrency: does a mid-turn message kill the running task? (measured)
+
+Started a headless run doing `sleep 90`, then injected `POST /prompt {delivery:"steer"}` while the
+tool was running.
+
+| time | event |
+|---|---|
+| 12:05:37 | `sleep 90` starts |
+| 12:06:17 | inject `steer` → **200** |
+| 12:06–12:07 | `sleep 90` **still alive** (pid present) |
+| ~12:07:5x | tool **completed**, printed `LONG-TASK-FINISHED` |
+| then | agent read the injected text, replied `A-PREEMPTED` |
+
+**A mid-turn message never kills or mutates a running tool.** It is queued and consumed at the
+next step boundary; the in-flight tool runs to completion. Same semantics as the TUI.
+
+The actual kill switch is a separate route:
+
+```sh
+POST /api/session/{id}/interrupt  →  {"interrupted": true}
+```
+
+Verified: that terminated a live `sleep 120` immediately (tool event `status:error`, run exited
+with `reason=error`, no `SHOULD-NOT-APPEAR` output). So **`interrupt` = destroy; `prompt` = queue**.
+
+## 6. JSON output is ours, not the mesh's
+
+`--format json` is a CLI convenience for the caller. The mesh never needs it: it receives the
+agent's reply as a normal `dm` through `POST /api/session/:id/prompt`. A headless wake should
+run with plain output (or json only for local logging), and **only the resulting mesh message is
+kept** as the record.
+
+## 7. Follow-ups this research implies
 1. `mesh wake <session|username> --prompt "<task>"` that spawns `opencode run -s <sid>` headless,
    supervised, and records the outcome as a `notification` back into the mesh.
 2. Decide whether the mesh should ever auto-wake, or only notify (current behaviour is notify).

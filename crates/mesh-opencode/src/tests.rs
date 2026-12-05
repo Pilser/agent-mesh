@@ -130,6 +130,70 @@ fn spawn_fake(statuses: &[u16]) -> (u16, Receiver<Captured>) {
     (port, rx)
 }
 
+/// Serve one fixed JSON response, capturing the wire bytes on the channel.
+fn spawn_fake_json(status: u16, body: &str) -> (u16, Receiver<Captured>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback fake server");
+    let port = listener.local_addr().expect("local_addr").port();
+    let body = body.to_owned();
+    let (tx, rx) = mpsc::channel();
+
+    thread::spawn(move || {
+        let (mut stream, _) = match listener.accept() {
+            Ok(accepted) => accepted,
+            Err(_) => return,
+        };
+        let mut reader = BufReader::new(match stream.try_clone() {
+            Ok(clone) => clone,
+            Err(_) => return,
+        });
+
+        let mut request_line = String::new();
+        if reader.read_line(&mut request_line).is_err() {
+            return;
+        }
+
+        let mut headers = Vec::new();
+        let mut content_length = 0usize;
+        loop {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            if line == "\r\n" || line == "\n" {
+                break;
+            }
+            if let Some((key, value)) = line.trim_end().split_once(':') {
+                let key = key.trim().to_owned();
+                let value = value.trim().to_owned();
+                if key.eq_ignore_ascii_case("content-length") {
+                    content_length = value.parse().unwrap_or(0);
+                }
+                headers.push((key, value));
+            }
+        }
+
+        let mut bytes = vec![0u8; content_length];
+        if reader.read_exact(&mut bytes).is_err() {
+            return;
+        }
+        let _ = tx.send(Captured {
+            request_line: request_line.trim_end().to_owned(),
+            headers,
+            body: String::from_utf8_lossy(&bytes).into_owned(),
+        });
+
+        let response = format!(
+            "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            status, body.len(), body
+        );
+        let _ = stream.write_all(response.as_bytes());
+        let _ = stream.flush();
+    });
+
+    (port, rx)
+}
+
 fn capture(rx: &Receiver<Captured>) -> Captured {
     rx.recv_timeout(Duration::from_secs(5))
         .expect("fake server saw the request")
@@ -196,16 +260,22 @@ fn terminal_policy_excludes_timeouts_throttling_and_transport_errors() {
 
 #[test]
 fn non_loopback_host_is_refused_without_dialing() {
-    assert!(endpoint_url("example.com", 4096, "sess_1").is_err());
-    assert!(endpoint_url("127.0.0.2", 4096, "sess_1").is_err());
-    assert!(endpoint_url("::1", 4096, "sess_1").is_err());
-    assert!(endpoint_url("127.0.0.1.evil.test", 4096, "sess_1").is_err());
+    assert!(endpoint_url("example.com", 4096, "sess_1", "interrupt").is_err());
+    assert!(endpoint_url("127.0.0.2", 4096, "sess_1", "interrupt").is_err());
+    assert!(endpoint_url("::1", 4096, "sess_1", "interrupt").is_err());
+    assert!(endpoint_url("127.0.0.1.evil.test", 4096, "sess_1", "").is_err());
 
-    let ok = endpoint_url("localhost", 4096, "sess_1").expect("loopback host");
+    let ok = endpoint_url("localhost", 4096, "sess_1", "prompt").expect("loopback host");
     assert_eq!(ok.as_str(), "http://localhost:4096/api/session/sess_1/prompt");
 
-    // Even a hostile session id cannot move the POST off loopback.
-    let hostile = endpoint_url("127.0.0.1", 4096, "evil.example/x").expect("loopback host");
+    let interrupt = endpoint_url("127.0.0.1", 4096, "sess_1", "interrupt").expect("loopback host");
+    assert_eq!(interrupt.as_str(), "http://127.0.0.1:4096/api/session/sess_1/interrupt");
+
+    let session = endpoint_url("127.0.0.1", 4096, "sess_1", "").expect("loopback host");
+    assert_eq!(session.as_str(), "http://127.0.0.1:4096/api/session/sess_1");
+
+    // Even a hostile session id cannot move the request off loopback.
+    let hostile = endpoint_url("127.0.0.1", 4096, "evil.example/x", "interrupt").expect("loopback host");
     assert_eq!(hostile.host_str(), Some("127.0.0.1"));
 }
 
@@ -314,4 +384,82 @@ async fn status_mapping_2xx_admitted_and_terminal_policy() {
         assert_eq!(is_terminal(outcome.status()), terminal);
         capture(&rx);
     }
+}
+
+#[tokio::test]
+async fn interrupt_posts_exactly_once_to_interrupt_with_basic_auth_when_password_set() {
+    let (port, rx) = spawn_fake(&[200]);
+    let client = DeliveryClient::new();
+    let mut t = target(port);
+    t.password = Some("secret".to_owned());
+
+    assert_eq!(client.interrupt(&t).await, Outcome::Admitted { status: 200 });
+
+    let captured = capture(&rx);
+    assert_eq!(captured.request_line, "POST /api/session/sess_1/interrupt HTTP/1.1");
+    assert_eq!(
+        captured.header("authorization"),
+        // base64("opencode:secret")
+        Some("Basic b3BlbmNvZGU6c2VjcmV0")
+    );
+    let body: Value = serde_json::from_str(&captured.body).expect("json body");
+    assert_eq!(body, json!({}));
+
+    // Exactly one POST: no retry, no extra request.
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn interrupt_non_2xx_is_failed_and_no_auth_without_password() {
+    let (port, rx) = spawn_fake(&[500]);
+    let client = DeliveryClient::new();
+
+    match client.interrupt(&target(port)).await {
+        Outcome::Failed { status: Some(500), .. } => {}
+        other => panic!("expected Failed 500, got {other:?}"),
+    }
+    let captured = capture(&rx);
+    assert!(captured.header("authorization").is_none());
+}
+
+#[tokio::test]
+async fn is_idle_parses_busy_idle() {
+    let client = DeliveryClient::new();
+
+    // idle 5 > busy 2 -> Some(true)
+    let (port, rx) = spawn_fake_json(200, r#"{"data":{"time":{"busy":2,"idle":5}}}"#);
+    assert_eq!(client.is_idle(&target(port)).await, Some(true));
+    let captured = capture(&rx);
+    assert_eq!(captured.request_line, "GET /api/session/sess_1 HTTP/1.1");
+    assert!(captured.header("authorization").is_none());
+
+    // busy 5 >= idle 2 -> Some(false)
+    let (port, rx) = spawn_fake_json(200, r#"{"data":{"time":{"busy":5,"idle":2}}}"#);
+    assert_eq!(client.is_idle(&target(port)).await, Some(false));
+    capture(&rx);
+
+    // busy is null -> Some(true), even when idle is also null
+    let (port, rx) = spawn_fake_json(200, r#"{"data":{"time":{"busy":null,"idle":null}}}"#);
+    assert_eq!(client.is_idle(&target(port)).await, Some(true));
+    capture(&rx);
+
+    // busy present but idle non-numeric -> None (unparseable)
+    let (port, rx) = spawn_fake_json(200, r#"{"data":{"time":{"busy":1,"idle":"?"}}}"#);
+    assert_eq!(client.is_idle(&target(port)).await, None);
+    capture(&rx);
+
+    // non-2xx -> None
+    let (port, rx) = spawn_fake_json(500, "");
+    assert_eq!(client.is_idle(&target(port)).await, None);
+    capture(&rx);
+
+    // unparseable response body -> None
+    let (port, rx) = spawn_fake_json(200, "not json");
+    assert_eq!(client.is_idle(&target(port)).await, None);
+    capture(&rx);
+
+    // missing data.time -> None
+    let (port, rx) = spawn_fake_json(200, r#"{"data":{}}"#);
+    assert_eq!(client.is_idle(&target(port)).await, None);
+    capture(&rx);
 }

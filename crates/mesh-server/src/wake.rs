@@ -233,22 +233,27 @@ mod tests {
         }
     }
 
-    // invariant: W-1 — a wake runs only when node policy allows that sender;
-    // a non-allow-listed sender is Skipped, and an empty allow-list denies
-    // everyone except the operator.
+    // invariant: W-1 — the route enforces the allow-list with a tolerant match
+    // (agent_id OR session_id OR username); an empty list denies everyone but
+    // the operator, who always may.
     #[test]
-    fn w1_sender_not_in_only_from_is_skipped() {
-        let m = WakeManager::new(cfg());
-        let t = agent("/proj/t", "/repo/t");
-        assert_eq!(
-            m.decide(&t, &AgentId::new("agent_other")),
-            WakeDecision::Skipped("sender not permitted")
-        );
-        // Operator bypasses an empty allow-list.
-        let mut c = cfg();
-        c.wake_only_from.clear();
-        let m = WakeManager::new(c);
-        assert_eq!(m.decide(&t, &AgentId::new("agent_operator")), WakeDecision::Started);
+    fn w1_requester_allowed_matches_any_identifier() {
+        let m = WakeManager::new(cfg()); // wake_only_from = ["agent_ok"]
+        // Operator (None) always allowed.
+        assert!(m.requester_allowed(None));
+        // A registered agent matches by agent_id, session_id, or username.
+        let mut a = agent("/proj/t", "/repo/t");
+        a.agent_id = AgentId::new("agent_ok");
+        assert!(m.requester_allowed(Some(&a)));
+        a.agent_id = AgentId::new("agent_other");
+        a.session_id = "ses_ok".into();
+        assert!(!m.requester_allowed(Some(&a)));
+        let m2 = WakeManager::new({
+            let mut c = cfg();
+            c.wake_only_from = vec!["ses_ok".into()];
+            c
+        });
+        assert!(m2.requester_allowed(Some(&a)), "session id entry must match");
     }
 
     // invariant: W-2 — the run executes in the target's directory, never the

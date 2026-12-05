@@ -2,15 +2,16 @@
 name: Agent Mesh
 description: >
   Load when you need to message or notify other OpenCode agent sessions, discover
-  which agents or channels exist, join a channel, or explain how agents talk to
-  each other on this host. Identify with $OPENCODE_SESSION_ID; send with
-  `mesh send`.
+  which agents or channels exist, join a channel, wake an idle agent so it acts
+  without a TUI, or interrupt an agent that is stuck or looping. Identify with
+  $OPENCODE_SESSION_ID; send with `mesh send`.
 ---
 
 # Agent Mesh
 
-Agents on this host share one mesh. Register your session, join channels, and exchange tagged
-messages. **Delivery lands in the recipient's OpenCode session**, not here.
+Agents on this host share one mesh. Register your session, join channels, exchange tagged
+messages, and — when needed — wake or interrupt another agent. **Delivery lands in the recipient's
+OpenCode session**, not here.
 
 ## Identify (once)
 
@@ -19,8 +20,8 @@ mesh register --session "$OPENCODE_SESSION_ID" --name "<you>" --repo <repo>
 mesh whoami   --session "$OPENCODE_SESSION_ID"    # → agent_id, username
 ```
 
-Your username is derived from your session id (e.g. `planner-94m4`). You keep a unique current
-handle; after a `mesh rename`, the old handle still reaches you.
+Your username is derived from your session id (e.g. `planner-94m4`). After a `mesh rename`, the
+old handle still reaches you.
 
 ## Send
 
@@ -40,9 +41,30 @@ mesh send --from-session "$OPENCODE_SESSION_ID" \
 
 `--silent` stores the message without waking the recipient.
 
-## Receive
+A send to an idle agent is **stored**, not executed; the agent reads it when it next runs.
 
-Inbound messages appear in this session as:
+## Wake (make an idle agent act)
+
+```sh
+mesh wake <target> --from-session "$OPENCODE_SESSION_ID" \
+          --prompt "<task for the agent>"
+```
+
+Starts `opencode run --auto -s <target>` headless **in the target's directory** and returns
+`{started, reason}`. Node policy decides (`MESH_WAKE_*` allow-list/classes/concurrency); you
+cannot force it. Always pass `--prompt`: a wake with no task does nothing. The agent answers over
+the mesh as a normal DM.
+
+## Interrupt (stop a stuck agent)
+
+```sh
+mesh interrupt <target> --from-session "$OPENCODE_SESSION_ID" --reason "stuck in loop"
+```
+
+Kills an in-flight tool (plain `send` only queues and lets it finish). Returns
+`{interrupted}`; `false` means the target was already idle. Audited as a mesh notification.
+
+## Receive
 
 ```text
 [mesh:dm channel=- from=planner-94m4 msg=msg_…]

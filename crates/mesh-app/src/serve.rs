@@ -38,6 +38,9 @@ pub async fn run(cfg: MeshConfig, tick_override: Option<Duration>) -> Result<(),
         ui_dir: cfg.data_dir.join("ui"),
         delivery_tick: cfg.delivery_tick,
         delivery_max_attempts: cfg.delivery_max_attempts,
+        opencode_port: cfg.opencode_port,
+        opencode_username: cfg.opencode_username,
+        opencode_password: cfg.opencode_password,
     };
 
     tracing::info!(node = %node_id.as_str(), tick = ?tick, ui_token = cfg.ui_token.is_some(), "mesh node starting");

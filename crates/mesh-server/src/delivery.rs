@@ -20,9 +20,7 @@ use mesh_store::MsgFilter;
 use crate::auth::is_operator;
 use crate::state::AppState;
 
-/// Defaults for the OpenCode session (M07 wires env auth; we default here).
-const DEFAULT_OPENCODE_PORT: u16 = 4096;
-const DEFAULT_USERNAME: &str = "opencode";
+/// Batching and backoff defaults for the delivery worker.
 const MAX_BATCH: usize = 64;
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
@@ -84,9 +82,9 @@ pub async fn run(state: Arc<AppState>) {
 
             let target = DeliveryTarget {
                 session_id: agent.session_id.clone(),
-                port: DEFAULT_OPENCODE_PORT,
-                username: DEFAULT_USERNAME.to_owned(),
-                password: None,
+                port: state.cfg.opencode_port,
+                username: state.cfg.opencode_username.clone(),
+                password: state.cfg.opencode_password.clone(),
                 directory: agent.directory.clone(),
             };
 

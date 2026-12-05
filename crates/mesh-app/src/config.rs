@@ -29,6 +29,8 @@ pub struct MeshConfig {
     pub secret: Option<String>,
     pub ui_token: Option<String>,
     pub opencode_port: u16,
+    pub opencode_username: String,
+    pub opencode_password: Option<String>,
     pub sync_tick: Duration,
     pub delivery_tick: Duration,
     pub delivery_max_attempts: u32,
@@ -73,6 +75,10 @@ pub fn load() -> Result<MeshConfig, ConfigError> {
         .map(|v| parse_num(&v, "MESH_OPENCODE_PORT"))
         .transpose()?
         .unwrap_or(DEFAULT_OPENCODE_PORT);
+    let opencode_username =
+        env("OPENCODE_SERVER_USERNAME").unwrap_or_else(|| "opencode".to_owned());
+    let opencode_password =
+        env("OPENCODE_SERVER_PASSWORD").filter(|p| !p.trim().is_empty());
     let sync_tick = duration_env("MESH_SYNC_TICK", Duration::from_secs(15))?;
     let delivery_tick = duration_env("MESH_DELIVERY_TICK", Duration::from_secs(2))?;
     let delivery_max_attempts = env("MESH_DELIVERY_MAX_ATTEMPTS")
@@ -90,6 +96,8 @@ pub fn load() -> Result<MeshConfig, ConfigError> {
         secret,
         ui_token: env("MESH_UI_TOKEN"),
         opencode_port,
+        opencode_username,
+        opencode_password,
         sync_tick,
         delivery_tick,
         delivery_max_attempts,

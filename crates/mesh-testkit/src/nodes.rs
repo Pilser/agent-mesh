@@ -140,6 +140,9 @@ pub async fn boot_server(store: MeshStore, secret: &str) -> LiveServer {
         ui_dir: std::path::PathBuf::from("/nonexistent-ui"),
         delivery_tick: Duration::from_secs(3600),
         delivery_max_attempts: 100,
+        opencode_port: 4096,
+        opencode_username: "opencode".to_owned(),
+        opencode_password: None,
     };
     let server = Server::new(store, syncer, DeliveryClient::new(), cfg);
     let handle = tokio::spawn(async move {

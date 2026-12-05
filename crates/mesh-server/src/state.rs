@@ -28,6 +28,12 @@ pub struct ServerConfig {
     pub delivery_tick: Duration,
     /// Max attempts before dead-lettering (`MESH_DELIVERY_MAX_ATTEMPTS`).
     pub delivery_max_attempts: u32,
+    /// Local OpenCode V2 server port (`MESH_OPENCODE_PORT`).
+    pub opencode_port: u16,
+    /// OpenCode Basic-auth username (`OPENCODE_SERVER_USERNAME`).
+    pub opencode_username: String,
+    /// OpenCode Basic-auth password (`OPENCODE_SERVER_PASSWORD`); None = no header.
+    pub opencode_password: Option<String>,
 }
 
 /// Package version surfaced by `/api/health` and `/peer/hello`.

@@ -28,6 +28,10 @@ struct WakeBody {
     from_session: Option<String>,
     #[serde(default)]
     class: Option<String>,
+    /// Optional task text handed to the headless run. Without it the run has
+    /// nothing to do, so a wake should normally carry one.
+    #[serde(default)]
+    prompt: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -64,7 +68,14 @@ pub async fn wake(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse 
         }
     }
 
-    match state.wake.try_start(&profile, &requester) {
+    if !state.wake.requester_allowed(requester.as_ref()) {
+        return started_response(false, "sender not permitted");
+    }
+    let requester_id = requester
+        .as_ref()
+        .map(|a| a.agent_id.clone())
+        .unwrap_or_else(|| mesh_domain::AgentId::new("agent_operator"));
+    match state.wake.try_start_with(&profile, &requester_id, body.prompt.as_deref()) {
         WakeDecision::Started => started_response(true, ""),
         WakeDecision::Skipped(reason) => started_response(false, reason),
     }
@@ -87,17 +98,19 @@ pub async fn interrupt(state: Arc<AppState>, req: Request<Incoming>) -> HttpResp
         Err(r) => return r,
     };
 
-    // Policy gate: operator/UI always allowed; otherwise the allow-list.
-    if !is_operator(&requester) {
-        let list = &state.cfg.interrupt_only_from;
-        if list.is_empty() || !list.iter().any(|id| id == requester.as_str()) {
-            return respond::refusal(
-                StatusCode::FORBIDDEN,
-                "unauthorized",
-                "interrupt not permitted".to_owned(),
-            );
-        }
+    // Policy gate: operator/UI always allowed; otherwise the allow-list
+    // (agent_id, session id, or username).
+    if !interrupt_requester_allowed(&requester, &state.cfg.interrupt_only_from) {
+        return respond::refusal(
+            StatusCode::FORBIDDEN,
+            "unauthorized",
+            "interrupt not permitted".to_owned(),
+        );
     }
+    let requester_id = requester
+        .as_ref()
+        .map(|a| a.agent_id.clone())
+        .unwrap_or_else(|| mesh_domain::AgentId::new("agent_operator"));
 
     // I-1: an idle session is not an error — we just report interrupted:false.
     let delivery = state.wake.delivery_target(&profile);
@@ -107,7 +120,7 @@ pub async fn interrupt(state: Arc<AppState>, req: Request<Incoming>) -> HttpResp
     // I-2: append the auditable notification addressed to the target.
     if let Err(r) = append_interrupt_notification(
         &state,
-        &requester,
+        &requester_id,
         &profile,
         body.reason.as_deref(),
         interrupted,
@@ -193,15 +206,36 @@ async fn resolve_requester(
     state: &Arc<AppState>,
     parts: &hyper::http::request::Parts,
     from_session: &Option<String>,
-) -> AgentId {
+) -> Option<AgentProfile> {
     if let Some(sid) = from_session {
         if !sid.trim().is_empty() {
             if let Ok(Some(a)) = state.store.agent_by_session(sid).await {
-                return a.agent_id;
+                return Some(a);
             }
         }
     }
-    caller_from_parts(parts, state.as_ref()).await.agent_id
+    // Header-named agent, if any.
+    let caller = caller_from_parts(parts, state.as_ref()).await;
+    if caller.is_operator {
+        None
+    } else {
+        state.store.get_agent(&caller.agent_id).await.ok().flatten()
+    }
+}
+
+/// Interrupt allow-list: agent_id, session id, or username; None = operator.
+fn interrupt_requester_allowed(requester: &Option<AgentProfile>, list: &[String]) -> bool {
+    match requester {
+        None => true,
+        Some(a) => {
+            if list.is_empty() {
+                return false;
+            }
+            list.iter().any(|e| {
+                e == a.agent_id.as_str() || e == &a.session_id || e == &a.username
+            })
+        }
+    }
 }
 
 /// Resolve a handle to a full agent profile (404 + didYouMean for unknown).

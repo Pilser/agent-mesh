@@ -54,6 +54,16 @@ impl WakeManager {
     /// gating first (W-1/W-3/cooldown), then increment counters and spawn the
     /// detached run (W-2).
     pub fn try_start(&self, target: &AgentProfile, requested_by: &AgentId) -> WakeDecision {
+        self.try_start_with(target, requested_by, None)
+    }
+
+    /// Like [`try_start`] but carries `prompt` into the headless run.
+    pub fn try_start_with(
+        &self,
+        target: &AgentProfile,
+        requested_by: &AgentId,
+        prompt: Option<&str>,
+    ) -> WakeDecision {
         match self.decide(target, requested_by) {
             WakeDecision::Started => {
                 let dir = run_directory(target).expect("decide ensured a directory");
@@ -61,7 +71,7 @@ impl WakeManager {
                 if let Ok(mut m) = self.last_run.lock() {
                     m.insert(target.agent_id.clone(), Instant::now());
                 }
-                self.spawn_run(target, &dir);
+                self.spawn_run(target, &dir, prompt);
                 WakeDecision::Started
             }
             d => d,
@@ -73,9 +83,9 @@ impl WakeManager {
         if !self.cfg.wake_enabled {
             return WakeDecision::Skipped("wake disabled");
         }
-        if !self.sender_allowed(requested_by) {
-            return WakeDecision::Skipped("sender not permitted");
-        }
+        // W-1 is enforced by the route with a tolerant allow-list (agent_id,
+        // session id, or username). `decide` only has the agent_id, so it must
+        // not re-check and reject a legitimate session-id/username entry.
         if run_directory(target).is_none() {
             return WakeDecision::Skipped("no directory");
         }
@@ -94,7 +104,8 @@ impl WakeManager {
     }
 
     /// W-1: the sender must be the operator or in the allow-list. An empty
-    /// allow-list denies everyone except the operator.
+    /// allow-list denies everyone except the operator. Entries may be an
+    /// agent_id, a session id, or a username — whichever the operator wrote.
     fn sender_allowed(&self, requested_by: &AgentId) -> bool {
         if is_operator(requested_by) {
             return true;
@@ -106,16 +117,36 @@ impl WakeManager {
         list.iter().any(|id| id == requested_by.as_str())
     }
 
+    /// Whether the resolved sender may wake; used by the route. `None` = operator.
+    pub fn requester_allowed(&self, requester: Option<&mesh_domain::AgentProfile>) -> bool {
+        match requester {
+            None => true,
+            Some(a) => {
+                let list = &self.cfg.wake_only_from;
+                if list.is_empty() {
+                    return false;
+                }
+                list.iter().any(|e| {
+                    e == a.agent_id.as_str() || e == &a.session_id || e == &a.username
+                })
+            }
+        }
+    }
+
     /// Spawn `opencode run --auto -s <session>` in the target's directory with
     /// plain output discarded. Releases the W-3 slot on exit.
-    fn spawn_run(&self, agent: &AgentProfile, dir: &str) {
+    fn spawn_run(&self, agent: &AgentProfile, dir: &str, prompt: Option<&str>) {
         let session_id = agent.session_id.clone();
         let dir = dir.to_owned();
+        let prompt = prompt.map(str::to_owned);
         let active = Arc::clone(&self.active);
         tokio::spawn(async move {
             let mut cmd = tokio::process::Command::new("opencode");
-            cmd.args(["run", "--auto", "-s", &session_id])
-                .current_dir(&dir)
+            cmd.args(["run", "--auto", "-s", &session_id]);
+            if let Some(p) = &prompt {
+                cmd.arg(p);
+            }
+            cmd.current_dir(&dir)
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
             let _ = cmd.status().await;

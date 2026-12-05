@@ -103,6 +103,8 @@ enum Command {
         from_session: Option<String>,
         #[arg(long, value_name = "CLASS", help = "Wake class; must be allowed by MESH_WAKE_CLASSES (default dm).")]
         class: Option<String>,
+        #[arg(long, value_name = "TEXT", help = "Task handed to the headless run. Without it the run has nothing to do.")]
+        prompt: Option<String>,
     },
     /// Interrupt a target session (kills an in-flight tool).
     #[command(long_about = "Ask the mesh to interrupt the target session: kills an in-flight tool if\none is running (I-1). The interrupt is a mesh event and is auditable. Node\npolicy applies (MESH_INTERRUPT_ONLY_FROM, MESH_INTERRUPT_REQUIRE_REASON); if a\nreason is required and missing, the server refuses and that error is surfaced.\nPrints {interrupted}.\n\nExample:\n  mesh interrupt ses_target --from-session ses_src --reason \"stuck in migration\"")]
@@ -298,9 +300,10 @@ async fn main() -> Result<(), AppError> {
             target,
             from_session,
             class,
+            prompt,
         } => {
             let c = client(api.clone(), token.clone());
-            cli::wake(&c, &target, from_session.as_deref(), class.as_deref()).await?;
+            cli::wake(&c, &target, from_session.as_deref(), class.as_deref(), prompt.as_deref()).await?;
             Ok(())
         }
         Command::Interrupt {

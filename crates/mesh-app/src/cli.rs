@@ -133,12 +133,16 @@ pub async fn wake(
     target: &str,
     from_session: Option<&str>,
     class: Option<&str>,
+    prompt: Option<&str>,
 ) -> Result<(), CliError> {
-    let body = json!({
+    let mut body = json!({
         "target": target,
         "from_session": from_session,
         "class": class.unwrap_or("dm"),
     });
+    if let Some(p) = prompt {
+        body["prompt"] = json!(p);
+    }
     let v = client.post_wake(body).await?;
     print_json(&v)
 }

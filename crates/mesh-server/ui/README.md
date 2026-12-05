@@ -46,7 +46,7 @@ keeps its body, payload and target selections on any error.
 - **No channel creation, edit, archive or delete.** Only listing and subscribe/unsubscribe are in scope.
 - **No agent registration, heartbeat or delete.** The UI is read-only for agents.
 - **No peer add/disable and no `/peer/*` calls.** Peer traffic never leaves the server.
-- **No message detail view** (`GET /api/messages/<id>`), no per-recipient delivery state, no edit or tombstone of messages.
+- **No message detail view** (`GET /api/messages/<id>`), no message edit or tombstone.
 - **No `/api/channels/<slug>` single-channel fetch.** The list carries everything the sidebar renders.
 - **No `class=` or `since=` filter controls in the feed.** The feed filters by channel or DM; `limit` keeps it bounded.
 - **No optimistic sends and no local clock ordering.** `created_at` is authoritative and comes from re-reading the API.

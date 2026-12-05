@@ -42,11 +42,18 @@ Content-Type: application/json
 | Concern | Rule |
 |---|---|
 | Host | **Loopback only.** `127.0.0.1`. Never a remote host. |
-| Port | `MESH_OPENCODE_PORT`, default `4096`; per-agent override allowed in its row. |
-| Auth | Basic, present only when `OPENCODE_SERVER_PASSWORD` is set. Username default `opencode`. |
+| Port | **Auto-discovered** from `~/.local/state/opencode/service.json` (`config.md`); `MESH_OPENCODE_PORT` overrides. |
+| Auth | Basic, discovered from the same file; `OPENCODE_SERVER_PASSWORD` overrides. Username default `opencode`. |
 | Body | `text` is the rendered message (§3). `delivery` maps from `silent` (§3). |
 | Success | **Any 2xx** = `admitted`. V2 answers `200` with a body; the body is ignored. |
 | Failure | Non-2xx or transport error = the intent stays `queued` and retries (§4). |
+
+**What "admitted" means for a closed TUI (verified):** the OpenCode background server persists
+the prompt to the session store at send time regardless of whether the TUI/agent is attached.
+A session that is "down" still accepts (200) and the message is durable; it appears in the
+conversation when the session is next read. So a message sent while the recipient is closed is
+**not lost** — it is parked server-side. There is no read receipt: `admitted` says "the server
+stored it", not "the agent saw it".
 
 This is the only place the mesh speaks OpenCode. The client is its own crate (`mesh-opencode`) so
 a V1 adapter can be added later without touching the sync or store code.
@@ -103,7 +110,6 @@ A local table `deliveries`, one row per `(message_id, agent_id)` intent:
 ---
 
 ## 5. Delivery across sync boundaries
-
 The subtle case, stated once because two WPs depend on it:
 
 1. Agent X on node A sends a `channel` message to `#shop-backend`.

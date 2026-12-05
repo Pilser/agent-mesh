@@ -334,13 +334,33 @@ pub async fn list(state: Arc<AppState>, query: &HashMap<String, String>) -> Http
 }
 
 pub async fn get(state: Arc<AppState>, id: &str) -> HttpResponse {
-    match state.store.messages(MsgFilter::default()).await {
-        Ok(all) => match all.into_iter().find(|e| e.id.as_str() == id) {
-            Some(env) => respond::json_response(StatusCode::OK, &env),
-            None => respond::not_found(&format!("message '{id}'")),
-        },
-        Err(_) => respond::internal(),
-    }
+    let mid = MsgId::new(id);
+    let found = match state.store.messages(MsgFilter::default()).await {
+        Ok(all) => all.into_iter().find(|e| e.id == mid),
+        Err(_) => return respond::internal(),
+    };
+    let Some(env) = found else {
+        return respond::not_found(&format!("message '{id}'"));
+    };
+    // Expose delivery state so a sender can ask "did it land?".
+    let deliveries = match state.store.deliveries_for(&mid).await {
+        Ok(rows) => rows
+            .into_iter()
+            .map(|d| {
+                serde_json::json!({
+                    "agent_id": d.agent_id.as_str(),
+                    "state": d.state.as_str(),
+                    "attempts": d.attempts,
+                    "last_error": d.last_error,
+                })
+            })
+            .collect::<Vec<_>>(),
+        Err(_) => Vec::new(),
+    };
+    respond::json_response(
+        StatusCode::OK,
+        &serde_json::json!({ "message": env, "deliveries": deliveries }),
+    )
 }
 
 /// Operator inbox: messages where `recipient == agent_operator`, newest first.

@@ -90,4 +90,24 @@ impl MeshStore {
             .map_err(StoreError::db)?;
         Ok(())
     }
+
+    /// All delivery intents for one message, so a sender can ask "did it land?".
+    pub async fn deliveries_for(
+        &self,
+        msg: &MsgId,
+    ) -> Result<Vec<DeliveryRow>, StoreError> {
+        let guard = self.lock().await;
+        let mut rows = guard
+            .query(
+                &format!("{DELIVERY_SELECT} WHERE message_id = ?1 ORDER BY agent_id"),
+                Params::Positional(vec![convert::txt(msg.as_str())]),
+            )
+            .await
+            .map_err(StoreError::db)?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().await.map_err(StoreError::db)? {
+            out.push(convert::delivery(&row)?);
+        }
+        Ok(out)
+    }
 }

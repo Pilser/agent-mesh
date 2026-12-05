@@ -76,35 +76,35 @@ enum Command {
     /// Send a message.
     #[command(long_about = "Send a message (dm, channel, broadcast, notification).\nRequired: --class, --body. Identity: --from-session <sid> proves the sender;\n--to addresses the recipient (username, agent_id, session id, or 'all' for\nbroadcast/notification only).\n\nExample:\n  mesh send --from-session ses_abc123 --to planner-3f2a --class dm --body hi")]
     Send {
-        #[arg(long)]
+        #[arg(long, value_name = "CLASS", help = "Message class: dm | channel | broadcast | notification.")]
         class: String,
-        #[arg(long)]
+        #[arg(long, value_name = "TARGET", help = "Recipient: username, session id, agent_id, or 'all' (broadcast/notification only).")]
         to: Option<String>,
-        #[arg(long)]
+        #[arg(long, value_name = "SID", help = "Your OpenCode session id; proves the sender ($OPENCODE_SESSION_ID).")]
         from_session: Option<String>,
-        #[arg(long)]
+        #[arg(long, value_name = "SLUG", help = "Channel slug; required for --class channel, optional as a source tag.")]
         channel: Option<String>,
-        #[arg(long)]
+        #[arg(long, value_name = "TEXT", help = "Message body (verbatim, max 256 KiB).")]
         body: String,
-        #[arg(long)]
+        #[arg(long, value_name = "JSON", help = "Structured JSON payload; required for --class notification.")]
         payload: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "Store without waking the recipient (delivery=queue).")]
         silent: bool,
     },
     /// Register an agent under a session id.
     #[command(long_about = "Register (or upsert) an agent under a session id.\nRequired: --session <sid>. Optional: --name (default \"agent\"), --description,\n--repo, --directory, --model.\nPrints {agent_id, username, agent_key}.\n\nExample:\n  mesh register --session ses_abc123 --name planner --description 'planning agent'")]
     Register {
-        #[arg(long)]
+        #[arg(long, value_name = "SID", help = "Your OpenCode session id ($OPENCODE_SESSION_ID).")]
         session: String,
-        #[arg(long, default_value = "agent")]
+        #[arg(long, default_value = "agent", help = "Display name; used to derive your username.")]
         name: String,
-        #[arg(long)]
+        #[arg(long, value_name = "TEXT", help = "What this agent does.")]
         description: Option<String>,
-        #[arg(long)]
+        #[arg(long, value_name = "REPO", help = "Repository name; defaults to the cwd basename.")]
         repo: Option<String>,
-        #[arg(long)]
+        #[arg(long, value_name = "DIR", help = "Working directory; defaults to the cwd.")]
         directory: Option<String>,
-        #[arg(long)]
+        #[arg(long, value_name = "MODEL", help = "Model id this agent runs.")]
         model: Option<String>,
     },
     /// Rename the current agent.
@@ -280,6 +280,17 @@ async fn main() -> Result<(), AppError> {
             model,
         } => {
             let c = client(api.clone(), token.clone());
+            // Default repo to the cwd basename and directory to the cwd, so an
+            // agent_key is never `name@` (RSK-009).
+            let cwd = std::env::current_dir().ok();
+            let directory = directory.or_else(|| {
+                cwd.as_ref().map(|p| p.to_string_lossy().into_owned())
+            });
+            let repo = repo.or_else(|| {
+                cwd.as_ref()
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+            });
             cli::register(
                 &c,
                 &session,

@@ -36,7 +36,7 @@ POST http://127.0.0.1:<port>/api/session/<session_id>/prompt
 Authorization: Basic <OPENCODE_SERVER_USERNAME>:<OPENCODE_SERVER_PASSWORD>   (only if password set)
 Content-Type: application/json
 
-{ "text": "<rendered body>", "delivery": "<wake|queue>" }
+{ "text": "<rendered body>", "delivery": "<steer|queue>" }
 ```
 
 | Concern | Rule |
@@ -65,7 +65,7 @@ body. The prefix is generated **once** by this contract; agents must not hand-wr
 
 | `silent` | `delivery` |
 |---|---|
-| `false` (default) | `wake` |
+| `false` (default) | `steer` |
 | `true` | `queue` |
 
 A `notification` appends its payload after the body, in a fenced json block:
@@ -143,4 +143,8 @@ ops.
   agent's hosting node.
 - **D-2** — the same message applied twice produces exactly one delivery intent per agent.
 - **D-3** — `admitted` is set only on a 2xx from the local OpenCode server; nothing else sets it.
-- **D-4** — a `silent` message is never delivered with `delivery: "wake"`.
+- **D-4** — a `silent` message is never delivered with `delivery: "steer"`.
+
+> **Verified against a live OpenCode V2 server:** the `Session.Inbox.Delivery` enum is
+> `steer` and `queue` only. `wake` returns `400 InvalidRequestError`. `steer` inserts the
+> message into the conversation and wakes the agent; `queue` stores it without injecting.

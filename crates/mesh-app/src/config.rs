@@ -71,14 +71,23 @@ pub fn load() -> Result<MeshConfig, ConfigError> {
 
     let local_bind = parse_local_bind(env("MESH_LOCAL_BIND"), allow_public_local())?;
 
-    let opencode_port = env("MESH_OPENCODE_PORT")
-        .map(|v| parse_num(&v, "MESH_OPENCODE_PORT"))
-        .transpose()?
-        .unwrap_or(DEFAULT_OPENCODE_PORT);
+    // OpenCode discovery: the running `opencode serve` writes its live URL and
+    // password to ~/.local/state/opencode/service.json (and ~/.config/opencode/
+    // service.json). Prefer that over a hardcoded port so the mesh follows the
+    // server across restarts. Explicit env vars still win.
+    let discovered = discover_opencode();
+    let opencode_port = match env("MESH_OPENCODE_PORT") {
+        Some(v) => parse_num(&v, "MESH_OPENCODE_PORT")?,
+        None => discovered
+            .as_ref()
+            .and_then(|d| d.port)
+            .unwrap_or(DEFAULT_OPENCODE_PORT),
+    };
     let opencode_username =
         env("OPENCODE_SERVER_USERNAME").unwrap_or_else(|| "opencode".to_owned());
-    let opencode_password =
-        env("OPENCODE_SERVER_PASSWORD").filter(|p| !p.trim().is_empty());
+    let opencode_password = env("OPENCODE_SERVER_PASSWORD")
+        .filter(|p| !p.trim().is_empty())
+        .or_else(|| discovered.and_then(|d| d.password));
     let sync_tick = duration_env("MESH_SYNC_TICK", Duration::from_secs(15))?;
     let delivery_tick = duration_env("MESH_DELIVERY_TICK", Duration::from_secs(2))?;
     let delivery_max_attempts = env("MESH_DELIVERY_MAX_ATTEMPTS")
@@ -116,6 +125,43 @@ fn data_dir(xdg: Option<&str>, home: Option<&str>) -> PathBuf {
 
 fn path_env(key: &str, default: PathBuf) -> PathBuf {
     env(key).map(PathBuf::from).unwrap_or(default)
+}
+
+/// What we can learn from a running `opencode serve`.
+#[derive(Debug, Default, Clone)]
+struct OpenCodeService {
+    port: Option<u16>,
+    password: Option<String>,
+}
+
+/// Read the live OpenCode service descriptor. `opencode serve` writes
+/// `~/.local/state/opencode/service.json` (and `~/.config/opencode/service.json`)
+/// with `{ "url": "http://127.0.0.1:<port>", "password": "…" }`. We parse the
+/// port from `url` and take the password. Any miss is `None` — never fatal.
+fn discover_opencode() -> Option<OpenCodeService> {
+    let home = env("HOME")?;
+    let candidates = [
+        PathBuf::from(&home).join(".local/state/opencode/service.json"),
+        PathBuf::from(&home).join(".config/opencode/service.json"),
+    ];
+    for path in candidates {
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        let port = v
+            .get("url")
+            .and_then(|u| u.as_str())
+            .and_then(|u| u.rsplit(':').next())
+            .and_then(|p| p.trim_end_matches('/').parse::<u16>().ok());
+        let password = v
+            .get("password")
+            .and_then(|p| p.as_str())
+            .filter(|p| !p.trim().is_empty())
+            .map(str::to_owned);
+        if port.is_some() || password.is_some() {
+            return Some(OpenCodeService { port, password });
+        }
+    }
+    None
 }
 
 /// C-3 refusal #3: `MESH_SECRET` set-but-empty after trim is a typo, not a

@@ -101,11 +101,15 @@ impl Default for DeliveryClient {
 }
 
 /// D-4: the only mapping from `silent` to the V2 `delivery` field.
+///
+/// The V2 enum is `steer` (insert into the conversation and wake the agent) or
+/// `queue` (store only, no injection). `wake` is **not** a valid value — the
+/// server rejects it with 400. Verified against a live OpenCode server.
 pub(crate) fn delivery_mode(silent: bool) -> &'static str {
     if silent {
         "queue"
     } else {
-        "wake"
+        "steer"
     }
 }
 

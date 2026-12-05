@@ -210,7 +210,7 @@ fn non_loopback_host_is_refused_without_dialing() {
 }
 
 #[tokio::test]
-async fn invariant_d4_silent_is_queue_and_normal_is_wake() {
+async fn invariant_d4_silent_is_queue_and_normal_is_steer() {
     let (port, rx) = spawn_fake(&[200, 200]);
     let client = DeliveryClient::new();
 
@@ -246,9 +246,9 @@ async fn invariant_d4_silent_is_queue_and_normal_is_wake() {
     ));
     let second = capture(&rx);
     let second_json: Value = serde_json::from_str(&second.body).expect("json body");
-    assert_eq!(second_json["delivery"], "wake");
+    assert_eq!(second_json["delivery"], "steer");
     assert_eq!(second_json["text"], DeliveryClient::render(&loud));
-    assert_eq!(delivery_mode(false), "wake");
+    assert_eq!(delivery_mode(false), "steer");
 
     // Exactly one POST per deliver call: no retry, no extra request.
     assert!(rx.try_recv().is_err());

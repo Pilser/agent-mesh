@@ -184,7 +184,7 @@ fn spawn_fake_json(status: u16, body: &str) -> (u16, Receiver<Captured>) {
         });
 
         let response = format!(
-            "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            "HTTP/1.1 {0} Test\r\nContent-Type: application/json\r\nContent-Length: {1}\r\nConnection: close\r\n\r\n{2}",
             status, body.len(), body
         );
         let _ = stream.write_all(response.as_bytes());

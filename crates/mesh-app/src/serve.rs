@@ -31,17 +31,7 @@ pub async fn run(cfg: MeshConfig, tick_override: Option<Duration>) -> Result<(),
     syncer.clone().spawn(tick);
 
     let client = DeliveryClient::new();
-    let server_cfg = ServerConfig {
-        local_bind: cfg.local_bind,
-        peer_bind: cfg.peer_bind,
-        secret: cfg.secret.clone(),
-        ui_dir: cfg.data_dir.join("ui"),
-        delivery_tick: cfg.delivery_tick,
-        delivery_max_attempts: cfg.delivery_max_attempts,
-        opencode_port: cfg.opencode_port,
-        opencode_username: cfg.opencode_username,
-        opencode_password: cfg.opencode_password,
-    };
+    let server_cfg = build_server_config(&cfg);
 
     tracing::info!(node = %node_id.as_str(), tick = ?tick, ui_token = cfg.ui_token.is_some(), "mesh node starting");
 
@@ -53,6 +43,30 @@ pub async fn run(cfg: MeshConfig, tick_override: Option<Duration>) -> Result<(),
         }
     }
     Ok(())
+}
+
+/// Map the resolved `MeshConfig` onto the server's `ServerConfig`, including
+/// the CR-002 wake/interrupt policy. Kept as a pure function so the mapping is
+/// testable without booting a node.
+fn build_server_config(cfg: &MeshConfig) -> ServerConfig {
+    ServerConfig {
+        local_bind: cfg.local_bind,
+        peer_bind: cfg.peer_bind,
+        secret: cfg.secret.clone(),
+        ui_dir: cfg.data_dir.join("ui"),
+        delivery_tick: cfg.delivery_tick,
+        delivery_max_attempts: cfg.delivery_max_attempts,
+        opencode_port: cfg.opencode_port,
+        opencode_username: cfg.opencode_username,
+        opencode_password: cfg.opencode_password,
+        wake_enabled: cfg.wake_enabled,
+        wake_only_from: cfg.wake_only_from.clone(),
+        wake_classes: cfg.wake_classes.clone(),
+        wake_max_concurrent: cfg.wake_max_concurrent as usize,
+        wake_cooldown: cfg.wake_cooldown.as_secs(),
+        interrupt_only_from: cfg.interrupt_only_from.clone(),
+        interrupt_require_reason: cfg.interrupt_require_reason,
+    }
 }
 
 /// Load the peer table from MESH_PEERS_PATH if present (mode 0600). Malformed
@@ -91,4 +105,52 @@ async fn load_peers(syncer: &Arc<Syncer>, cfg: &MeshConfig) {
 struct PeerFile {
     node_id: String,
     addr: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    use std::path::PathBuf;
+
+    fn dummy_cfg() -> MeshConfig {
+        MeshConfig {
+            data_dir: PathBuf::from("/tmp/mesh-test"),
+            db_path: PathBuf::from("/tmp/mesh-test/mesh.db"),
+            identity_path: PathBuf::from("/tmp/mesh-test/node_identity.json"),
+            peers_path: PathBuf::from("/tmp/mesh-test/peers.json"),
+            local_bind: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 4097),
+            peer_bind: None,
+            secret: None,
+            ui_token: None,
+            opencode_port: 4096,
+            opencode_username: "opencode".into(),
+            opencode_password: None,
+            sync_tick: Duration::from_secs(15),
+            delivery_tick: Duration::from_secs(2),
+            delivery_max_attempts: 12,
+            log_level: "info".into(),
+            wake_enabled: true,
+            wake_only_from: vec!["alice".into()],
+            wake_classes: vec!["dm".into()],
+            wake_max_concurrent: 3,
+            wake_cooldown: Duration::from_secs(30),
+            interrupt_only_from: vec!["bob".into()],
+            interrupt_require_reason: true,
+        }
+    }
+
+    // CR-002: the config's wake/interrupt policy is carried over verbatim to
+    // the server config (field names match the server's).
+    #[test]
+    fn config_maps_wake_and_interrupt_policy_to_server_config() {
+        let sc = build_server_config(&dummy_cfg());
+        assert!(sc.wake_enabled);
+        assert_eq!(sc.wake_only_from, vec!["alice"]);
+        assert_eq!(sc.wake_classes, vec!["dm"]);
+        assert_eq!(sc.wake_max_concurrent, 3);
+        assert_eq!(sc.wake_cooldown, 30);
+        assert_eq!(sc.interrupt_only_from, vec!["bob"]);
+        assert!(sc.interrupt_require_reason);
+    }
 }

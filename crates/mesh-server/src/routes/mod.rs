@@ -4,6 +4,7 @@
 
 pub mod agents;
 pub mod channels;
+pub mod action;
 pub mod messages;
 pub mod peers;
 pub mod stream;
@@ -69,6 +70,8 @@ async fn api_route(state: &Arc<AppState>, req: Request<Incoming>) -> HttpRespons
             agents::resolve(state.clone(), rest[1]).await
         }
         Some("channels") => channels_route(state.clone(), &caller, &method, rest, &query, req).await,
+        Some("wake") if method == Method::POST => action::wake(state.clone(), req).await,
+        Some("interrupt") if method == Method::POST => action::interrupt(state.clone(), req).await,
         Some("messages") => messages_route(state.clone(), &method, rest, &query, req).await,
         Some("replies") if method == Method::GET => messages::replies(state.clone(), &query).await,
         Some("stream") if method == Method::GET => stream::handle(state.clone(), &caller).await,

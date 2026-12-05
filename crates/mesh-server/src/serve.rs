@@ -41,7 +41,8 @@ impl Server {
             store,
             syncer,
             client,
-            cfg,
+            cfg: cfg.clone(),
+            wake: Arc::new(crate::wake::WakeManager::new(cfg)),
             broadcast: tx,
             started_at: std::time::Instant::now(),
         });

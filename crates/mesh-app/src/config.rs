@@ -35,6 +35,15 @@ pub struct MeshConfig {
     pub delivery_tick: Duration,
     pub delivery_max_attempts: u32,
     pub log_level: String,
+    // Wake policy (CR-002 A): node-policy, never sender-set.
+    pub wake_enabled: bool,
+    pub wake_only_from: Vec<String>,
+    pub wake_classes: Vec<String>,
+    pub wake_max_concurrent: u32,
+    pub wake_cooldown: Duration,
+    // Interrupt policy (CR-002 B).
+    pub interrupt_only_from: Vec<String>,
+    pub interrupt_require_reason: bool,
 }
 
 const DEFAULT_LOCAL_BIND: &str = "127.0.0.1:4097";
@@ -95,6 +104,19 @@ pub fn load() -> Result<MeshConfig, ConfigError> {
         .transpose()?
         .unwrap_or(12);
 
+    // CR-002 A: wake policy.
+    let wake_enabled = bool_env("MESH_WAKE_ENABLED", false)?;
+    let wake_only_from = list_env("MESH_WAKE_ONLY_FROM", Vec::new());
+    let wake_classes = list_env("MESH_WAKE_CLASSES", vec!["dm".to_string()]);
+    let wake_max_concurrent = env("MESH_WAKE_MAX_CONCURRENT")
+        .map(|v| parse_num(&v, "MESH_WAKE_MAX_CONCURRENT"))
+        .transpose()?
+        .unwrap_or(2);
+    let wake_cooldown = duration_env("MESH_WAKE_COOLDOWN", Duration::from_secs(30))?;
+    // CR-002 B: interrupt policy.
+    let interrupt_only_from = list_env("MESH_INTERRUPT_ONLY_FROM", Vec::new());
+    let interrupt_require_reason = bool_env("MESH_INTERRUPT_REQUIRE_REASON", false)?;
+
     Ok(MeshConfig {
         data_dir,
         db_path,
@@ -111,6 +133,13 @@ pub fn load() -> Result<MeshConfig, ConfigError> {
         delivery_tick,
         delivery_max_attempts,
         log_level: env("MESH_LOG_LEVEL").unwrap_or_else(|| "info".into()),
+        wake_enabled,
+        wake_only_from,
+        wake_classes,
+        wake_max_concurrent,
+        wake_cooldown,
+        interrupt_only_from,
+        interrupt_require_reason,
     })
 }
 
@@ -235,6 +264,40 @@ fn parse_duration(s: &str) -> Option<Duration> {
     Some(Duration::from_secs(n.saturating_mul(unit)))
 }
 
+/// Strict boolean parse (CR-002): only `true`/`false`/`1`/`0` are accepted;
+/// anything else is a typed ConfigError, never silently coerced.
+fn parse_bool(raw: &str, what: &str) -> Result<bool, ConfigError> {
+    match raw.trim() {
+        "true" | "1" => Ok(true),
+        "false" | "0" => Ok(false),
+        _ => Err(ConfigError::Msg(format!("{what} has invalid boolean: {raw}"))),
+    }
+}
+
+fn bool_env(key: &str, default: bool) -> Result<bool, ConfigError> {
+    match env(key) {
+        None => Ok(default),
+        Some(v) => parse_bool(&v, key),
+    }
+}
+
+/// Comma-separated list, entries trimmed, empties dropped. An empty string is
+/// an empty list (`[]` = nobody on the allow-lists).
+fn parse_list(s: &str) -> Vec<String> {
+    s.split(',')
+        .map(str::trim)
+        .filter(|x| !x.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn list_env(key: &str, default: Vec<String>) -> Vec<String> {
+    match env(key) {
+        None => default,
+        Some(v) => parse_list(&v),
+    }
+}
+
 /// C-2: the data dir must be 0700 or startup fails. Tighten when possible.
 #[cfg(unix)]
 pub fn ensure_data_dir_mode(dir: &Path) -> Result<(), ConfigError> {
@@ -297,5 +360,30 @@ mod tests {
         assert_eq!(parse_duration("1h"), Some(Duration::from_secs(3600)));
         assert_eq!(parse_duration("0"), Some(Duration::ZERO));
         assert_eq!(parse_duration("x"), None);
+    }
+
+    // CR-002: strict bool — true/false/1/0 accepted, everything else is a
+    // typed ConfigError.
+    #[test]
+    fn bool_parsing_is_strict() {
+        assert!(parse_bool("true", "K").unwrap());
+        assert!(parse_bool("1", "K").unwrap());
+        assert!(!parse_bool("false", "K").unwrap());
+        assert!(!parse_bool("0", "K").unwrap());
+        assert!(parse_bool("yes", "K").is_err());
+        assert!(parse_bool("TRUE", "K").is_err());
+        assert!(parse_bool("", "K").is_err());
+        assert!(parse_bool("on", "K").is_err());
+    }
+
+    // CR-002: list parse — trims, drops empties; empty/blank -> empty list.
+    #[test]
+    fn list_parsing_trims_and_drops_empties() {
+        assert_eq!(parse_list(""), Vec::<String>::new());
+        assert_eq!(parse_list("   "), Vec::<String>::new());
+        assert_eq!(parse_list("a,b,c"), vec!["a".to_string(), "b".into(), "c".into()]);
+        assert_eq!(parse_list(" a , b ,c "), vec!["a".into(), "b".into(), "c".into()]);
+        assert_eq!(parse_list("a,,b"), vec!["a".into(), "b".into()]);
+        assert_eq!(parse_list("dm"), vec!["dm".to_string()]);
     }
 }

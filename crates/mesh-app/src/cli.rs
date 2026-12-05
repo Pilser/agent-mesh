@@ -126,6 +126,41 @@ pub async fn send(client: &ApiClient, req: &SendRequest) -> Result<(), CliError>
     print_json(&v)
 }
 
+/// CR-002 A: request a node-policy-gated wake. Body `{ target, from_session,
+/// class }`; prints the `{started, reason}` result.
+pub async fn wake(
+    client: &ApiClient,
+    target: &str,
+    from_session: Option<&str>,
+    class: Option<&str>,
+) -> Result<(), CliError> {
+    let body = json!({
+        "target": target,
+        "from_session": from_session,
+        "class": class.unwrap_or("dm"),
+    });
+    let v = client.post_wake(body).await?;
+    print_json(&v)
+}
+
+/// CR-002 B: request an interrupt. Body `{ target, from_session, reason? }`;
+/// prints the `{interrupted}` result. When the node requires a reason and none
+/// is given, the server refuses and that error surfaces unchanged.
+pub async fn interrupt(
+    client: &ApiClient,
+    target: &str,
+    from_session: Option<&str>,
+    reason: Option<&str>,
+) -> Result<(), CliError> {
+    let body = json!({
+        "target": target,
+        "from_session": from_session,
+        "reason": reason,
+    });
+    let v = client.post_interrupt(body).await?;
+    print_json(&v)
+}
+
 /// Register (or upsert) an agent under a session id. POSTs to `/api/identity`
 /// (registers on first sight) and prints the returned {agent_id, username,
 /// agent_key}.

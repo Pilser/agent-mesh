@@ -79,8 +79,20 @@ reply sets `to=agent_operator` (or the operator username) and the server stamps 
 `sender` from its session. A message to `agent_operator` is never enqueued for OpenCode delivery;
 it is surfaced by `/api/replies`.
 
-### Node / health
+### Wake + interrupt (CR-002)
 
+| Method | Route | Body | Result |
+|---|---|---|---|
+| `POST` | `/api/wake` | `{ target, from_session?, class? }` | `{ started: bool, reason }` — node-policy gated (W-1). |
+| `POST` | `/api/interrupt` | `{ target, from_session?, reason? }` | `{ interrupted: bool }` — kills a live turn (`{"interrupted":true}`). |
+
+`target` is any address from `protocol.md` §1 (username, session, agent_id). `wake` starts
+`opencode run --auto -s <session>` **in the target's directory** (W-2) and returns immediately;
+the agent's reply arrives as a normal `dm`. `interrupt` appends an auditable `notification`
+(payload `{event:"interrupt", by, reason, interrupted}`) so every node knows who stopped whom
+(I-2). An already-idle target returns `interrupted:false`, not an error (I-1).
+
+### Node / health
 | Method | Route | Purpose |
 |---|---|---|
 | `GET` | `/api/health` | `{ status, node_id, version, peers: n, uptime_s }` — for cloudflared. |

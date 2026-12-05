@@ -18,6 +18,7 @@ use serde::Deserialize;
 use crate::auth::{caller_for, is_operator};
 use crate::respond::{self, HttpResponse};
 use crate::state::{AppState, OPERATOR_AGENT_ID};
+use crate::wake::WakeDecision;
 
 /// The client-supplied part of a send. Server-set fields (`id`, `sender`,
 /// `created_at`, `origin_node`) are simply not part of this shape, so any
@@ -180,6 +181,40 @@ pub async fn send(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse 
         }
     }
 
+    // CR-002: node-policy wake hook. If the envelope requests a wake
+    // (`payload.wake == true`) or the class auto-wakes, ask the manager to
+    // start a headless run for each local recipient. Policy gating lives in
+    // `WakeManager`; a skipped wake is logged, never blocking the response.
+    if state.cfg.wake_enabled {
+        let class_auto = state
+            .cfg
+            .wake_classes
+            .iter()
+            .any(|c| *c == class_name(env.class));
+        let wake_requested = env
+            .payload
+            .as_ref()
+            .and_then(|p| p.get("wake"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        if wake_requested || class_auto {
+            let sender_id = env.sender.agent_id.clone();
+            for agent_id in &recipients {
+                if is_operator(agent_id) {
+                    continue;
+                }
+                if let Ok(Some(target)) = state.store.get_agent(agent_id).await {
+                    match state.wake.try_start(&target, &sender_id) {
+                        WakeDecision::Started => {}
+                        WakeDecision::Skipped(reason) => {
+                            tracing::info!(%agent_id, reason, "wake skipped");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Fire-and-forget sync push; then fan out to SSE connections.
     state.syncer.notify_local_write();
     let _ = state.broadcast.send(env.clone());
@@ -191,6 +226,16 @@ pub async fn send(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse 
 /// and notification fan out to every agent.
 fn all_target_allowed(class: MessageClass) -> bool {
     !matches!(class, MessageClass::Dm)
+}
+
+/// The wire class word, used by the CR-002 wake-class policy.
+fn class_name(class: MessageClass) -> &'static str {
+    match class {
+        MessageClass::Dm => "dm",
+        MessageClass::Channel => "channel",
+        MessageClass::Broadcast => "broadcast",
+        MessageClass::Notification => "notification",
+    }
 }
 
 /// The frozen 404 for an unknown address, carrying an empty `didYouMean` list.

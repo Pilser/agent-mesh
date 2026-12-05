@@ -1,0 +1,263 @@
+//! CR-002 — the headless runner. `WakeManager` owns the node-policy gates
+//! for **wake** (spawn a detached `opencode run --auto` in the target's
+//! directory) and relays **interrupt** to the OpenCode client. All policy
+//! lives in `ServerConfig` (node policy, never sender-set); the manager never
+//! touches the store, so routes resolve profiles and pass them in.
+//!
+//! Invariants enforced here: W-1 (sender+class policy before any run),
+//! W-2 (run executes in the target's directory via `current_dir`), W-3 (at
+//! most `wake_max_concurrent` simultaneous runs; excess is `Skipped`).
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use mesh_domain::{AgentId, AgentProfile};
+use mesh_opencode::{DeliveryClient, DeliveryTarget, Outcome};
+
+use crate::auth::is_operator;
+use crate::state::ServerConfig;
+
+/// Result of trying to start a wake.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WakeDecision {
+    /// The run was spawned.
+    Started,
+    /// The run was refused for a policy reason.
+    Skipped(&'static str),
+}
+
+/// The node-policy headless runner.
+pub struct WakeManager {
+    cfg: ServerConfig,
+    /// Client used for interrupts (separate instance; `DeliveryClient` is not
+    /// `Clone`, and this manager is independent of `AppState.client`).
+    client: DeliveryClient,
+    /// Live wakes on this node (W-3 gate).
+    active: Arc<AtomicUsize>,
+    /// Last start time per target (cooldown gate).
+    last_run: Mutex<HashMap<AgentId, Instant>>,
+}
+
+impl WakeManager {
+    pub fn new(cfg: ServerConfig) -> Self {
+        Self {
+            cfg,
+            client: DeliveryClient::new(),
+            active: Arc::new(AtomicUsize::new(0)),
+            last_run: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Try to start a wake for `target`, requested by `requested_by`. Policy
+    /// gating first (W-1/W-3/cooldown), then increment counters and spawn the
+    /// detached run (W-2).
+    pub fn try_start(&self, target: &AgentProfile, requested_by: &AgentId) -> WakeDecision {
+        match self.decide(target, requested_by) {
+            WakeDecision::Started => {
+                let dir = run_directory(target).expect("decide ensured a directory");
+                self.active.fetch_add(1, Ordering::SeqCst);
+                if let Ok(mut m) = self.last_run.lock() {
+                    m.insert(target.agent_id.clone(), Instant::now());
+                }
+                self.spawn_run(target, &dir);
+                WakeDecision::Started
+            }
+            d => d,
+        }
+    }
+
+    /// The pure decision function — unit-tested, no side effects.
+    fn decide(&self, target: &AgentProfile, requested_by: &AgentId) -> WakeDecision {
+        if !self.cfg.wake_enabled {
+            return WakeDecision::Skipped("wake disabled");
+        }
+        if !self.sender_allowed(requested_by) {
+            return WakeDecision::Skipped("sender not permitted");
+        }
+        if run_directory(target).is_none() {
+            return WakeDecision::Skipped("no directory");
+        }
+        if self.active.load(Ordering::SeqCst) >= self.cfg.wake_max_concurrent {
+            return WakeDecision::Skipped("max concurrent");
+        }
+        if let Ok(m) = self.last_run.lock() {
+            if let Some(last) = m.get(&target.agent_id) {
+                let cool = Duration::from_secs(self.cfg.wake_cooldown);
+                if last.elapsed() < cool {
+                    return WakeDecision::Skipped("cooldown");
+                }
+            }
+        }
+        WakeDecision::Started
+    }
+
+    /// W-1: the sender must be the operator or in the allow-list. An empty
+    /// allow-list denies everyone except the operator.
+    fn sender_allowed(&self, requested_by: &AgentId) -> bool {
+        if is_operator(requested_by) {
+            return true;
+        }
+        let list = &self.cfg.wake_only_from;
+        if list.is_empty() {
+            return false;
+        }
+        list.iter().any(|id| id == requested_by.as_str())
+    }
+
+    /// Spawn `opencode run --auto -s <session>` in the target's directory with
+    /// plain output discarded. Releases the W-3 slot on exit.
+    fn spawn_run(&self, agent: &AgentProfile, dir: &str) {
+        let session_id = agent.session_id.clone();
+        let dir = dir.to_owned();
+        let active = Arc::clone(&self.active);
+        tokio::spawn(async move {
+            let mut cmd = tokio::process::Command::new("opencode");
+            cmd.args(["run", "--auto", "-s", &session_id])
+                .current_dir(&dir)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            let _ = cmd.status().await;
+            active.fetch_sub(1, Ordering::SeqCst);
+        });
+    }
+
+    /// Interrupt the target session. The route decides the idle case (I-1);
+    /// this thin wrapper builds the `DeliveryTarget` and relays to the OpenCode
+    /// client.
+    pub async fn interrupt(&self, target: &AgentProfile) -> Outcome {
+        let t = self.delivery_target(target);
+        self.client.interrupt(&t).await
+    }
+
+    /// Build the `DeliveryTarget` for an agent from node config.
+    pub fn delivery_target(&self, agent: &AgentProfile) -> DeliveryTarget {
+        DeliveryTarget {
+            session_id: agent.session_id.clone(),
+            port: self.cfg.opencode_port,
+            username: self.cfg.opencode_username.clone(),
+            password: self.cfg.opencode_password.clone(),
+            directory: agent.directory.clone(),
+        }
+    }
+}
+
+/// The directory a detached run executes in (W-2): the target's directory,
+/// falling back to its repo path; `None` when neither is present → skip with
+/// "no directory".
+fn run_directory(agent: &AgentProfile) -> Option<String> {
+    if !agent.directory.trim().is_empty() {
+        return Some(agent.directory.clone());
+    }
+    if !agent.repo.trim().is_empty() {
+        return Some(agent.repo.clone());
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use mesh_domain::{AgentStatus, NodeId};
+
+    fn cfg() -> ServerConfig {
+        ServerConfig {
+            local_bind: "127.0.0.1:4097".parse().unwrap(),
+            peer_bind: Some("127.0.0.1:4098".parse().unwrap()),
+            secret: Some("s".into()),
+            ui_dir: "/nonexistent-ui".into(),
+            delivery_tick: Duration::from_secs(3600),
+            delivery_max_attempts: 100,
+            opencode_port: 4096,
+            opencode_username: "opencode".into(),
+            opencode_password: None,
+            wake_enabled: true,
+            wake_only_from: vec!["agent_ok".into()],
+            wake_classes: vec!["dm".into()],
+            wake_max_concurrent: 10,
+            wake_cooldown: 0,
+            interrupt_only_from: vec![],
+            interrupt_require_reason: false,
+        }
+    }
+
+    fn agent(directory: &str, repo: &str) -> AgentProfile {
+        AgentProfile {
+            agent_id: AgentId::new("agent_target"),
+            agent_key: "k".into(),
+            username: "u".into(),
+            node_id: NodeId::new("n"),
+            session_id: "ses_target".into(),
+            directory: directory.into(),
+            repo: repo.into(),
+            name: "t".into(),
+            model: None,
+            description: String::new(),
+            capabilities: vec![],
+            status: AgentStatus::Active,
+            last_seen: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    // invariant: W-1 — a wake runs only when node policy allows that sender;
+    // a non-allow-listed sender is Skipped, and an empty allow-list denies
+    // everyone except the operator.
+    #[test]
+    fn w1_sender_not_in_only_from_is_skipped() {
+        let m = WakeManager::new(cfg());
+        let t = agent("/proj/t", "/repo/t");
+        assert_eq!(
+            m.decide(&t, &AgentId::new("agent_other")),
+            WakeDecision::Skipped("sender not permitted")
+        );
+        // Operator bypasses an empty allow-list.
+        let mut c = cfg();
+        c.wake_only_from.clear();
+        let m = WakeManager::new(c);
+        assert_eq!(m.decide(&t, &AgentId::new("agent_operator")), WakeDecision::Started);
+    }
+
+    // invariant: W-2 — the run executes in the target's directory, never the
+    // sender's cwd; `run_directory` returns the profile directory first,
+    // falls back to the repo path, and `None` when both are absent.
+    #[test]
+    fn w2_run_directory_uses_target_directory() {
+        assert_eq!(run_directory(&agent("/proj/t", "/repo/t")), Some("/proj/t".into()));
+        assert_eq!(run_directory(&agent("", "/repo/t")), Some("/repo/t".into()));
+        assert_eq!(run_directory(&agent("", "")), None);
+        let m = WakeManager::new(cfg());
+        assert_eq!(
+            m.decide(&agent("", ""), &AgentId::new("agent_ok")),
+            WakeDecision::Skipped("no directory")
+        );
+    }
+
+    // invariant: W-3 — at most `max_concurrent` wakes; excess is Skipped.
+    #[test]
+    fn w3_max_concurrent_rejects_extra_wakes() {
+        let mut c = cfg();
+        c.wake_max_concurrent = 0;
+        let m = WakeManager::new(c);
+        assert_eq!(
+            m.decide(&agent("/proj/t", ""), &AgentId::new("agent_ok")),
+            WakeDecision::Skipped("max concurrent")
+        );
+    }
+
+    #[test]
+    fn cooldown_blocks_repeated_wake() {
+        let mut c = cfg();
+        c.wake_cooldown = 60;
+        let m = WakeManager::new(c);
+        let t = agent("/proj/t", "");
+        assert_eq!(m.decide(&t, &AgentId::new("agent_ok")), WakeDecision::Started);
+        m.last_run.lock().unwrap().insert(t.agent_id.clone(), Instant::now());
+        assert_eq!(
+            m.decide(&t, &AgentId::new("agent_ok")),
+            WakeDecision::Skipped("cooldown")
+        );
+    }
+}

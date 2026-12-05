@@ -8,6 +8,9 @@ mod config;
 mod mcp;
 mod serve;
 
+#[cfg(test)]
+mod cr002_tests;
+
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
@@ -90,6 +93,26 @@ enum Command {
         payload: Option<String>,
         #[arg(long, help = "Store without waking the recipient (delivery=queue).")]
         silent: bool,
+    },
+    /// Start a headless run in a target session (node-policy-gated).
+    #[command(long_about = "Request the mesh to start a headless run in the target session.\nNode policy decides whether the wake is allowed (MESH_WAKE_ENABLED, allow-list,\nclasses, max_concurrent, cooldown); this only requests it. The target is a\nusername or session id. --from-session <sid> proves the caller.\nPrints {started, reason}.\n\nExample:\n  mesh wake ses_target --from-session ses_src --class dm")]
+    Wake {
+        /// Target: username or session id.
+        target: String,
+        #[arg(long, value_name = "SID", help = "Your OpenCode session id; proves the caller ($OPENCODE_SESSION_ID).")]
+        from_session: Option<String>,
+        #[arg(long, value_name = "CLASS", help = "Wake class; must be allowed by MESH_WAKE_CLASSES (default dm).")]
+        class: Option<String>,
+    },
+    /// Interrupt a target session (kills an in-flight tool).
+    #[command(long_about = "Ask the mesh to interrupt the target session: kills an in-flight tool if\none is running (I-1). The interrupt is a mesh event and is auditable. Node\npolicy applies (MESH_INTERRUPT_ONLY_FROM, MESH_INTERRUPT_REQUIRE_REASON); if a\nreason is required and missing, the server refuses and that error is surfaced.\nPrints {interrupted}.\n\nExample:\n  mesh interrupt ses_target --from-session ses_src --reason \"stuck in migration\"")]
+    Interrupt {
+        /// Target: username or session id.
+        target: String,
+        #[arg(long, value_name = "SID", help = "Your OpenCode session id; proves the caller ($OPENCODE_SESSION_ID).")]
+        from_session: Option<String>,
+        #[arg(long, value_name = "TEXT", help = "Optional reason; required when MESH_INTERRUPT_REQUIRE_REASON is set (server refuses otherwise).")]
+        reason: Option<String>,
     },
     /// Register an agent under a session id.
     #[command(long_about = "Register (or upsert) an agent under a session id.\nRequired: --session <sid>. Optional: --name (default \"agent\"), --description,\n--repo, --directory, --model.\nPrints {agent_id, username, agent_key}.\n\nExample:\n  mesh register --session ses_abc123 --name planner --description 'planning agent'")]
@@ -271,6 +294,22 @@ async fn main() -> Result<(), AppError> {
             cli::send(&c, &req).await?;
             Ok(())
         }
+        Command::Wake {
+            target,
+            from_session,
+            class,
+        } => {
+            let c = client(api.clone(), token.clone());
+            cli::wake(&c, &target, from_session.as_deref(), class.as_deref()).await?
+        }
+        Command::Interrupt {
+            target,
+            from_session,
+            reason,
+        } => {
+            let c = client(api.clone(), token.clone());
+            cli::interrupt(&c, &target, from_session.as_deref(), reason.as_deref()).await?
+        }
         Command::Register {
             session,
             name,
@@ -451,4 +490,5 @@ mod tests {
             other => panic!("expected rename, got {other:?}"),
         }
     }
+
 }

@@ -16,6 +16,7 @@ mod routes;
 mod serve;
 mod state;
 mod static_files;
+mod wake;
 
 pub use serve::{Server, ServerError};
 pub use state::{AppState, ServerConfig, OPERATOR_AGENT_ID, VERSION};

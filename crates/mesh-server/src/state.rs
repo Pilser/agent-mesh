@@ -34,6 +34,27 @@ pub struct ServerConfig {
     pub opencode_username: String,
     /// OpenCode Basic-auth password (`OPENCODE_SERVER_PASSWORD`); None = no header.
     pub opencode_password: Option<String>,
+
+    // ---- CR-002: node-driven wake and interrupt (node policy, never
+    // sender-set). All fields default to the "off" position; the node
+    // operator enables them explicitly. ----
+
+    /// Master switch for the wake capability.
+    pub wake_enabled: bool,
+    /// Allow-list of agent ids/usernames that may request a wake; `[]` =
+    /// nobody (the operator/UI always may). W-1.
+    pub wake_only_from: Vec<String>,
+    /// Message classes that auto-wake on delivery (e.g. `["dm"]`).
+    pub wake_classes: Vec<String>,
+    /// Maximum simultaneous wakes on this node (W-3).
+    pub wake_max_concurrent: usize,
+    /// Per-target cooldown between wakes, in seconds.
+    pub wake_cooldown: u64,
+    /// Interrupt allow-list of agent ids/usernames; `[]` = nobody (the
+    /// operator/UI always may).
+    pub interrupt_only_from: Vec<String>,
+    /// Require a `reason` on interrupt requests (422 when missing).
+    pub interrupt_require_reason: bool,
 }
 
 /// Package version surfaced by `/api/health` and `/peer/hello`.
@@ -49,6 +70,8 @@ pub struct AppState {
     pub syncer: Arc<Syncer>,
     pub client: DeliveryClient,
     pub cfg: ServerConfig,
+    /// CR-002 headless wake/interrupt runner.
+    pub wake: Arc<crate::wake::WakeManager>,
     /// SSE fan-out on every applied message; each connection filters.
     pub broadcast: broadcast::Sender<Envelope>,
     /// Process start instant for `/api/health` uptime.

@@ -68,6 +68,20 @@ Per-agent port override lives in the agent row, not here.
 | `MESH_RETENTION` | `0` (keep forever) | Message retention; `0` disables expiry. |
 | `MESH_LOG_LEVEL` | `info` | `error`/`warn`/`info`/`debug`. |
 
+### Wake + interrupt policy (CR-002)
+
+| Var | Default | Purpose |
+|---|---|---|
+| `MESH_WAKE_ENABLED` | `false` | Master switch: may the node start headless runs? |
+| `MESH_WAKE_ONLY_FROM` | empty (nobody) | Comma list of agent ids/usernames allowed to request a wake; the operator always may. |
+| `MESH_WAKE_CLASSES` | `dm` | Classes that auto-wake on delivery. |
+| `MESH_WAKE_MAX_CONCURRENT` | `2` | Max simultaneous headless runs per node (W-3). |
+| `MESH_WAKE_COOLDOWN` | `30s` | Per-target cooldown between wakes. |
+| `MESH_INTERRUPT_ONLY_FROM` | empty (nobody) | Comma list allowed to interrupt; the operator always may. |
+| `MESH_INTERRUPT_REQUIRE_REASON` | `false` | When `true`, `POST /api/interrupt` without `reason` is `422`. |
+
+Bools accept only `true`/`false`/`1`/`0`; anything else is a startup refusal (C-3).
+
 ---
 
 ## 5. Tailscale (deployment, not the binary)

@@ -143,6 +143,13 @@ pub async fn boot_server(store: MeshStore, secret: &str) -> LiveServer {
         opencode_port: 4096,
         opencode_username: "opencode".to_owned(),
         opencode_password: None,
+        wake_enabled: false,
+        wake_only_from: Vec::new(),
+        wake_classes: vec!["dm".to_owned()],
+        wake_max_concurrent: 2,
+        wake_cooldown: 30,
+        interrupt_only_from: Vec::new(),
+        interrupt_require_reason: false,
     };
     let server = Server::new(store, syncer, DeliveryClient::new(), cfg);
     let handle = tokio::spawn(async move {

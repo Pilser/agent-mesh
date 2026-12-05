@@ -88,6 +88,18 @@ impl ApiClient {
     pub async fn delete(&self, path: &str) -> Result<Value, CliError> {
         self.send(Method::DELETE, path, None).await
     }
+
+    /// CR-002 A: request a node-policy-gated wake. Body (client-supplied):
+    /// `{ target, from_session, class }`.
+    pub async fn post_wake(&self, body: Value) -> Result<Value, CliError> {
+        self.post("/api/wake", body).await
+    }
+
+    /// CR-002 B: request an interrupt. Body (client-supplied):
+    /// `{ target, from_session, reason? }`.
+    pub async fn post_interrupt(&self, body: Value) -> Result<Value, CliError> {
+        self.post("/api/interrupt", body).await
+    }
 }
 
 /// Default local API base from MESH_LOCAL_BIND (config.md §2).

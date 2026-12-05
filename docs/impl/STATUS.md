@@ -62,6 +62,7 @@ Found while planning; each is checked by M08 rather than trusted.
 | RSK-006 | cloudflared could accidentally expose `/peer/*`. | Peer API is a separate port the tunnel never targets (`config.md` §6). |
 | RSK-007 | `turso` toolchain pin (engram hit a 0.8.4 break on stable). | Pin the toolchain the reference builds green on; re-verify before floating. |
 | RSK-008 | CR-001 identity v2 (session proof, username, aliases) is a schema change. | v2 adds `usernames` + `session_aliases`; `agents` gains `username`. Old `agent_id` addressing still resolves. |
+| RSK-009 | `agent_key` shows `name@` with empty repo when registered without `--repo`. | Addressed by username addressing (stable, unique); `agent_key` is display-only. Consider deriving repo from directory. |
 
 ## How to update this file
 

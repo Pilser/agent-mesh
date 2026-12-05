@@ -1577,6 +1577,7 @@ dependencies = [
 name = "mesh-app"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "clap",
  "dotenvy",
  "mesh-domain",
@@ -1671,7 +1672,9 @@ dependencies = [
 name = "mesh-testkit"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chrono",
+ "http-body-util",
  "hyper",
  "hyper-util",
  "mesh-domain",
@@ -1679,6 +1682,7 @@ dependencies = [
  "mesh-server",
  "mesh-store",
  "mesh-sync",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",

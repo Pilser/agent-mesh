@@ -10,12 +10,13 @@ use std::sync::Arc;
 use chrono::Utc;
 use hyper::body::Incoming;
 use hyper::{Request, StatusCode};
+use http_body_util::BodyExt;
 
 use mesh_domain::{AgentId, AgentProfile, Envelope, MessageClass, MsgId, Sender};
 use mesh_opencode::Outcome;
 use serde::Deserialize;
 
-use crate::auth::{caller_for, is_operator};
+use crate::auth::{caller_from_parts, is_operator};
 use crate::respond::{self, HttpResponse};
 use crate::state::AppState;
 use crate::wake::WakeDecision;
@@ -40,10 +41,15 @@ struct InterruptBody {
 
 /// `POST /api/wake` — policy-gated headless wake.
 pub async fn wake(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse {
-    let body: WakeBody = match parse_body(req).await {
+    let (parts, bytes) = match split_request(req).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let body: WakeBody = match decode(&bytes) {
         Ok(b) => b,
         Err(r) => return r,
     };
+    let requester = resolve_requester(&state, &parts, &body.from_session).await;
 
     let profile = match resolve_profile(&state, &body.target).await {
         Ok(p) => p,
@@ -58,7 +64,6 @@ pub async fn wake(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse 
         }
     }
 
-    let requester = resolve_requester(&state, &req, &body.from_session).await;
     match state.wake.try_start(&profile, &requester) {
         WakeDecision::Started => started_response(true, ""),
         WakeDecision::Skipped(reason) => started_response(false, reason),
@@ -67,17 +72,20 @@ pub async fn wake(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse 
 
 /// `POST /api/interrupt` — stop a stuck target, appending an audit notification.
 pub async fn interrupt(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse {
-    let body: InterruptBody = match parse_body(req).await {
+    let (parts, bytes) = match split_request(req).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let body: InterruptBody = match decode(&bytes) {
         Ok(b) => b,
         Err(r) => return r,
     };
+    let requester = resolve_requester(&state, &parts, &body.from_session).await;
 
     let profile = match resolve_profile(&state, &body.target).await {
         Ok(p) => p,
         Err(r) => return r,
     };
-
-    let requester = resolve_requester(&state, &req, &body.from_session).await;
 
     // Policy gate: operator/UI always allowed; otherwise the allow-list.
     if !is_operator(&requester) {
@@ -183,7 +191,7 @@ fn started_response(started: bool, reason: &str) -> HttpResponse {
 /// caller (operator/UI).
 async fn resolve_requester(
     state: &Arc<AppState>,
-    req: &Request<Incoming>,
+    parts: &hyper::http::request::Parts,
     from_session: &Option<String>,
 ) -> AgentId {
     if let Some(sid) = from_session {
@@ -193,7 +201,7 @@ async fn resolve_requester(
             }
         }
     }
-    caller_for(req, state.as_ref()).await.agent_id
+    caller_from_parts(parts, state.as_ref()).await.agent_id
 }
 
 /// Resolve a handle to a full agent profile (404 + didYouMean for unknown).
@@ -242,18 +250,27 @@ async fn sender_for(state: &Arc<AppState>, agent_id: &AgentId) -> Sender {
     }
 }
 
-async fn parse_body<T: for<'de> Deserialize<'de>>(req: Request<Incoming>) -> Result<T, HttpResponse> {
-    let body = match respond::collect_body(req).await {
-        Ok(b) => b,
+/// Split a request into its head (kept for identity) and raw body bytes, so the
+/// caller can resolve the requester from headers and then parse the body.
+async fn split_request(
+    req: Request<Incoming>,
+) -> Result<(hyper::http::request::Parts, hyper::body::Bytes), HttpResponse> {
+    let (parts, body) = req.into_parts();
+    let bytes = match body.collect().await {
+        Ok(c) => c.to_bytes(),
         Err(e) => {
             return Err(respond::refusal(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "invalid_body",
-                e,
+                e.to_string(),
             ))
         }
     };
-    serde_json::from_slice(&body).map_err(|e| {
+    Ok((parts, bytes))
+}
+
+fn decode<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, HttpResponse> {
+    serde_json::from_slice(bytes).map_err(|e| {
         respond::refusal(
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid_body",

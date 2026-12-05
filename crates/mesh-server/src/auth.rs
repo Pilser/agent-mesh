@@ -36,11 +36,20 @@ pub fn peer_authorized<B>(req: &Request<B>, secret: &str) -> bool {
 /// reserved operator (`agent_operator`). This is the one place the operator
 /// identity is produced.
 pub async fn caller_for<B>(req: &Request<B>, state: &AppState) -> Caller {
-    if let Some(raw) = req
-        .headers()
-        .get("x-agent-id")
-        .and_then(|v| v.to_str().ok())
-    {
+    caller_from_headers(req.headers(), state).await
+}
+
+/// Same resolution as [`caller_for`], from pre-split request parts. Used where
+/// the body is consumed first (the request cannot be re-read).
+pub async fn caller_from_parts(
+    parts: &hyper::http::request::Parts,
+    state: &AppState,
+) -> Caller {
+    caller_from_headers(&parts.headers, state).await
+}
+
+async fn caller_from_headers(headers: &hyper::HeaderMap, state: &AppState) -> Caller {
+    if let Some(raw) = headers.get("x-agent-id").and_then(|v| v.to_str().ok()) {
         let id = AgentId::new(raw);
         if let Ok(Some(a)) = state.store.get_agent(&id).await {
             return Caller {

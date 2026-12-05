@@ -300,7 +300,8 @@ async fn main() -> Result<(), AppError> {
             class,
         } => {
             let c = client(api.clone(), token.clone());
-            cli::wake(&c, &target, from_session.as_deref(), class.as_deref()).await?
+            cli::wake(&c, &target, from_session.as_deref(), class.as_deref()).await?;
+            Ok(())
         }
         Command::Interrupt {
             target,
@@ -308,7 +309,8 @@ async fn main() -> Result<(), AppError> {
             reason,
         } => {
             let c = client(api.clone(), token.clone());
-            cli::interrupt(&c, &target, from_session.as_deref(), reason.as_deref()).await?
+            cli::interrupt(&c, &target, from_session.as_deref(), reason.as_deref()).await?;
+            Ok(())
         }
         Command::Register {
             session,

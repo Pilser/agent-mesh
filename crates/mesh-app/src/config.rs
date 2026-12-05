@@ -381,9 +381,11 @@ mod tests {
     fn list_parsing_trims_and_drops_empties() {
         assert_eq!(parse_list(""), Vec::<String>::new());
         assert_eq!(parse_list("   "), Vec::<String>::new());
-        assert_eq!(parse_list("a,b,c"), vec!["a".to_string(), "b".into(), "c".into()]);
-        assert_eq!(parse_list(" a , b ,c "), vec!["a".into(), "b".into(), "c".into()]);
-        assert_eq!(parse_list("a,,b"), vec!["a".into(), "b".into()]);
+        let ab: Vec<String> = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        assert_eq!(parse_list("a,b,c"), ab);
+        assert_eq!(parse_list(" a , b ,c "), ab);
+        let ab2: Vec<String> = vec!["a".to_string(), "b".to_string()];
+        assert_eq!(parse_list("a,,b"), ab2);
         assert_eq!(parse_list("dm"), vec!["dm".to_string()]);
     }
 }

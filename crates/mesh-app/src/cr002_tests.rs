@@ -17,6 +17,7 @@ fn cli_parses_wake() {
             target,
             from_session,
             class,
+            prompt: _,
         } => {
             assert_eq!(target, "ses_target");
             assert_eq!(from_session.as_deref(), Some("ses_src"));

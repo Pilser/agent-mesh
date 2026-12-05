@@ -41,9 +41,14 @@ The binary refuses to start if `data_dir` is world-readable and cannot be tighte
 
 | Var | Default | Purpose |
 |---|---|---|
-| `MESH_OPENCODE_PORT` | `4096` | Default local OpenCode server port. |
+| `MESH_OPENCODE_PORT` | auto-discovered | Default local OpenCode server port. Discovered from `~/.local/state/opencode/service.json` (`opencode serve` writes the live URL); explicit value wins. |
 | `OPENCODE_SERVER_USERNAME` | `opencode` | Basic auth username. |
-| `OPENCODE_SERVER_PASSWORD` | unset | If unset, no auth header is sent. |
+| `OPENCODE_SERVER_PASSWORD` | auto-discovered | If unset, no auth header sent. Discovered from the same `service.json`; explicit value wins. |
+
+**Discovery:** `opencode serve` publishes `{ "url": "http://127.0.0.1:<port>", "password": "…" }` to
+`~/.local/state/opencode/service.json` and `~/.config/opencode/service.json`. The mesh reads these so
+it follows the real port and credential instead of assuming `4096`. A hardcoded port is wrong —
+OpenCode picks an ephemeral port.
 
 Per-agent port override lives in the agent row, not here.
 

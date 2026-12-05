@@ -143,3 +143,26 @@ A checklist the skill is verified against before we call it done:
 2. Should the skill be **project-scoped** (`.opencode/skills`, travels with the repo) or also
    **installed globally** (`~/.config/opencode/skills`) for agent sessions outside this repo?
 3. Include the optional `reference.md`, or keep the skill to a single file?
+
+## Decisions (locked)
+
+1. **Remove the old plugin entirely.** `"plugins": ["opencode-mesh"]` → `"plugins": []` in
+   `~/.config/opencode/opencode.jsonc` (backup kept). The npm package stays installed, unloaded.
+2. **Global discovery, repo-tracked source.** Author in `.opencode/skills/agent-mesh` (committed),
+   symlink into `~/.config/opencode/skills/agent-mesh` so every session on the host sees it.
+3. **Single `SKILL.md`.** No `reference.md`.
+
+## Verified live
+
+- OpenCode advertised the skill at ID `agent-mesh` and the `skill` tool loaded it by that id.
+- On removing the plugin, the system dropped the `opencode-mesh` skill **and** the `mesh_*`
+  tools; only our `mesh` CLI remains.
+
+## Install (already applied on this host)
+
+```sh
+mkdir -p ~/.config/opencode/skills
+ln -sfn "$PWD/.opencode/skills/agent-mesh" ~/.config/opencode/skills/agent-mesh
+# old plugin off:
+#   edit ~/.config/opencode/opencode.jsonc:  "plugins": []
+```

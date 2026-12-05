@@ -23,7 +23,7 @@ The mesh decides, per message, whether to also execute a headless turn.
 
 ```jsonc
 "wake": {
-  "enabled": false,
+  "enabled": true,
   "only_from": [],          // allow-list of agent ids/usernames; [] = nobody
   "classes": ["dm"],        // classes that may wake
   "max_concurrent": 2,

@@ -199,12 +199,15 @@ pub async fn send(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse 
             .unwrap_or(false);
         if wake_requested || class_auto {
             let sender_id = env.sender.agent_id.clone();
+            // The delivered message IS the task: hand its body to the headless
+            // run, otherwise a wake would be an idle turn that does nothing.
+            let prompt = env.body.as_str();
             for agent_id in &recipients {
                 if is_operator(agent_id) {
                     continue;
                 }
                 if let Ok(Some(target)) = state.store.get_agent(agent_id).await {
-                    match state.wake.try_start(&target, &sender_id) {
+                    match state.wake.try_start_with(&target, &sender_id, Some(prompt)) {
                         WakeDecision::Started => {}
                         WakeDecision::Skipped(reason) => {
                             tracing::info!(%agent_id, reason, "wake skipped");

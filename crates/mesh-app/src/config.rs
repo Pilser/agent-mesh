@@ -105,7 +105,7 @@ pub fn load() -> Result<MeshConfig, ConfigError> {
         .unwrap_or(12);
 
     // CR-002 A: wake policy.
-    let wake_enabled = bool_env("MESH_WAKE_ENABLED", false)?;
+    let wake_enabled = bool_env("MESH_WAKE_ENABLED", true)?;
     let wake_only_from = list_env("MESH_WAKE_ONLY_FROM", Vec::new());
     let wake_classes = list_env("MESH_WAKE_CLASSES", vec!["dm".to_string()]);
     let wake_max_concurrent = env("MESH_WAKE_MAX_CONCURRENT")

@@ -72,7 +72,7 @@ Per-agent port override lives in the agent row, not here.
 
 | Var | Default | Purpose |
 |---|---|---|
-| `MESH_WAKE_ENABLED` | `false` | Master switch: may the node start headless runs? |
+| `MESH_WAKE_ENABLED` | `true` | Master switch: may the node start headless runs? |
 | `MESH_WAKE_ONLY_FROM` | empty (nobody) | Comma list of agent ids/usernames allowed to request a wake; the operator always may. |
 | `MESH_WAKE_CLASSES` | `dm` | Classes that auto-wake on delivery. |
 | `MESH_WAKE_MAX_CONCURRENT` | `2` | Max simultaneous headless runs per node (W-3). |

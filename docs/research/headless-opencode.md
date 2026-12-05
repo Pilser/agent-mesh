@@ -85,7 +85,6 @@ verified.
   bridge between "message delivered" and "task executed".
 
 ## 5. Follow-ups this research implies
-
 1. `mesh wake <session|username> --prompt "<task>"` that spawns `opencode run -s <sid>` headless,
    supervised, and records the outcome as a `notification` back into the mesh.
 2. Decide whether the mesh should ever auto-wake, or only notify (current behaviour is notify).

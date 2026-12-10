@@ -4,7 +4,7 @@
 
 use chrono::{DateTime, Utc};
 use mesh_domain::{
-    agent_key, derive_username, validate_username, AgentId, AgentProfile, AgentStatus, DomainError,
+    agent_key, derive_username, AgentId, AgentProfile, AgentStatus, DomainError,
 };
 use tokio::sync::MutexGuard;
 use turso::params::Params;
@@ -12,6 +12,7 @@ use turso::{Connection, Value};
 
 use crate::open::MeshStore;
 use crate::repo::agents::AGENT_SELECT;
+use crate::repo::oplog::append_ops;
 use crate::{convert, StoreError};
 
 /// What a handle resolved through.
@@ -42,7 +43,7 @@ ON CONFLICT(username) DO UPDATE SET
 "#;
 
 /// Upsert the session alias as the agent's primary session.
-const SESSION_PRIMARY_UPSERT: &str = r#"
+pub(crate) const SESSION_PRIMARY_UPSERT: &str = r#"
 INSERT INTO session_aliases (session_id, agent_id, "primary", created_at, updated_at, updated_by)
 VALUES (?1, ?2, 1, ?3, ?3, ?4)
 ON CONFLICT(session_id) DO UPDATE SET
@@ -52,12 +53,12 @@ ON CONFLICT(session_id) DO UPDATE SET
   updated_by = excluded.updated_by
 "#;
 
-fn domain_err(e: DomainError) -> StoreError {
+pub(crate) fn domain_err(e: DomainError) -> StoreError {
     StoreError::Decode(format!("invalid username: {e}"))
 }
 
 /// Read the first column of the first row as text (or None).
-async fn query_text(
+pub(crate) async fn query_text(
     conn: &MutexGuard<'_, Connection>,
     sql: &str,
     params: Vec<Value>,
@@ -76,7 +77,7 @@ async fn query_text(
 }
 
 /// Upsert the current username row given an already-held guard.
-async fn upsert_username_row(
+pub(crate) async fn upsert_username_row(
     conn: &MutexGuard<'_, Connection>,
     agent_id: &AgentId,
     username: &str,
@@ -231,6 +232,34 @@ impl MeshStore {
             )
             .await
             .map_err(StoreError::db)?;
+        // Propagate the new agent's alias rows. The `"agent"` op already went
+        // out via `apply_local_agent`; these two carry its handle and primary
+        // session so peers converge (S-1, P-5, P-6).
+        let ops = vec![
+            (
+                "username".to_string(),
+                username.clone(),
+                serde_json::json!({
+                    "agent_id": agent_id.as_str(),
+                    "username": username,
+                    "current": true,
+                    "updated_at": now,
+                }),
+                now,
+            ),
+            (
+                "session".to_string(),
+                session_id.to_string(),
+                serde_json::json!({
+                    "agent_id": agent_id.as_str(),
+                    "session_id": session_id,
+                    "primary": true,
+                    "updated_at": now,
+                }),
+                now,
+            ),
+        ];
+        append_ops(self, &guard, ops).await?;
         drop(guard);
 
         Ok(profile)
@@ -281,119 +310,6 @@ impl MeshStore {
         }
 
         Ok(None)
-    }
-
-    /// Rename an agent. The new username becomes current; the old one is kept
-    /// as a retired alias (current=0) so it still resolves (P-5).
-    pub async fn rename_agent(
-        &self,
-        id: &AgentId,
-        new_username: &str,
-    ) -> Result<AgentProfile, StoreError> {
-        validate_username(new_username).map_err(domain_err)?;
-
-        let guard = self.lock().await;
-        // The handle must not belong to a *different* agent, current or retired
-        // (CR-001: uniqueness spans current and retired usernames).
-        if let Some(owner) = query_text(
-            &guard,
-            "SELECT agent_id FROM usernames WHERE username = ?1",
-            vec![convert::txt(new_username)],
-        )
-        .await?
-        {
-            if owner != id.as_str() {
-                return Err(StoreError::Conflict("username_taken".into()));
-            }
-        }
-
-        let now = Utc::now();
-        let updated_by = self.node_id.as_str();
-
-        // Retire all current usernames for this agent.
-        guard
-            .execute(
-                "UPDATE usernames SET current = 0, updated_at = ?1, updated_by = ?2 WHERE agent_id = ?3",
-                Params::Positional(vec![convert::ts(now), convert::txt(updated_by), convert::txt(id.as_str())]),
-            )
-            .await
-            .map_err(StoreError::db)?;
-        upsert_username_row(&guard, id, new_username, now, updated_by).await?;
-
-        // Denormalize into agents.
-        guard
-            .execute(
-                "UPDATE agents SET username = ?1, updated_at = ?2, updated_by = ?3 WHERE agent_id = ?4",
-                Params::Positional(vec![
-                    convert::txt(new_username),
-                    convert::ts(now),
-                    convert::txt(updated_by),
-                    convert::txt(id.as_str()),
-                ]),
-            )
-            .await
-            .map_err(StoreError::db)?;
-        drop(guard);
-        self.get_agent(id)
-            .await?
-            .ok_or_else(|| StoreError::NotFound(id.as_str().to_owned()))
-    }
-
-    /// Rebind an agent's primary session. Old sessions stay as secondary
-    /// aliases (primary=0) so they still resolve (P-6).
-    pub async fn rebind_session(&self, id: &AgentId, new_session: &str) -> Result<(), StoreError> {
-        let guard = self.lock().await;
-        // A session already owned by another agent cannot be taken.
-        if let Some(owner) = query_text(
-            &guard,
-            "SELECT agent_id FROM session_aliases WHERE session_id = ?1",
-            vec![convert::txt(new_session)],
-        )
-        .await?
-        {
-            if owner != id.as_str() {
-                return Err(StoreError::Conflict("session_taken".into()));
-            }
-        }
-
-        let now = Utc::now();
-        let updated_by = self.node_id.as_str();
-
-        // Demote all sessions for this agent.
-        guard
-            .execute(
-                "UPDATE session_aliases SET \"primary\" = 0, updated_at = ?1, updated_by = ?2 WHERE agent_id = ?3",
-                Params::Positional(vec![convert::ts(now), convert::txt(updated_by), convert::txt(id.as_str())]),
-            )
-            .await
-            .map_err(StoreError::db)?;
-        // Promote the new session.
-        guard
-            .execute(
-                SESSION_PRIMARY_UPSERT,
-                Params::Positional(vec![
-                    convert::txt(new_session),
-                    convert::txt(id.as_str()),
-                    convert::ts(now),
-                    convert::txt(updated_by),
-                ]),
-            )
-            .await
-            .map_err(StoreError::db)?;
-        // Denormalize into agents.
-        guard
-            .execute(
-                "UPDATE agents SET session_id = ?1, updated_at = ?2, updated_by = ?3 WHERE agent_id = ?4",
-                Params::Positional(vec![
-                    convert::txt(new_session),
-                    convert::ts(now),
-                    convert::txt(updated_by),
-                    convert::txt(id.as_str()),
-                ]),
-            )
-            .await
-            .map_err(StoreError::db)?;
-        Ok(())
     }
 
     /// Look up an agent by its current (denormalized) session id.

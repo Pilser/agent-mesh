@@ -51,6 +51,52 @@ fn op_for_channel(c: &Channel, node: NodeId, updated_at: DateTime<Utc>, op_id: O
     }
 }
 
+fn op_for_username(
+    agent: &AgentId,
+    username: &str,
+    current: bool,
+    updated_at: DateTime<Utc>,
+    op_id: OpId,
+) -> OpRow {
+    OpRow {
+        op_id,
+        node_id: NodeId::mint(),
+        entity: "username".into(),
+        entity_id: username.to_string(),
+        op: "upsert".into(),
+        payload: serde_json::json!({
+            "agent_id": agent.as_str(),
+            "username": username,
+            "current": current,
+            "updated_at": updated_at,
+        }),
+        updated_at,
+    }
+}
+
+fn op_for_session(
+    agent: &AgentId,
+    session_id: &str,
+    primary: bool,
+    updated_at: DateTime<Utc>,
+    op_id: OpId,
+) -> OpRow {
+    OpRow {
+        op_id,
+        node_id: NodeId::mint(),
+        entity: "session".into(),
+        entity_id: session_id.to_string(),
+        op: "upsert".into(),
+        payload: serde_json::json!({
+            "agent_id": agent.as_str(),
+            "session_id": session_id,
+            "primary": primary,
+            "updated_at": updated_at,
+        }),
+        updated_at,
+    }
+}
+
 fn envelope() -> Envelope {
     Envelope {
         id: MsgId::mint(),
@@ -306,4 +352,115 @@ async fn invariant_p7_rename_to_taken_current_username_conflicts() {
         store.agent_by_username(&b.username).await.unwrap().unwrap().agent_id,
         b.agent_id
     );
+}
+
+// invariant: S-3 — a replicated alias op with an older updated_at loses LWW:
+// the row is unchanged and the op is not re-logged.
+#[tokio::test]
+async fn invariant_s3_older_alias_op_loses() {
+    let dir = temp_dir("s3-alias");
+    let store = MeshStore::open(&dir.join("db.sqlite")).await.unwrap();
+    let agent = AgentId::mint();
+    let now = Utc::now();
+
+    let op_new = op_for_username(&agent, "planner-lead", true, now, OpId::mint());
+    assert!(store.apply_remote_op(&op_new).await.unwrap());
+
+    let older_at = now - Duration::hours(1);
+    let op_old = op_for_username(&agent, "planner-lead", false, older_at, OpId::mint());
+    assert!(
+        !store.apply_remote_op(&op_old).await.unwrap(),
+        "older alias op must lose LWW"
+    );
+
+    // Not re-logged, and the row is still the newer (current=1) value.
+    assert_eq!(store.ops_since(None, 100).await.unwrap().len(), 1);
+    let guard = store.conn.lock().await;
+    let mut rows = guard
+        .query(
+            "SELECT current FROM usernames WHERE username = ?1",
+            Params::Positional(vec![convert::txt("planner-lead")]),
+        )
+        .await
+        .unwrap();
+    let row = rows.next().await.unwrap().unwrap();
+    assert_eq!(convert::i64_value(&row.get_value(0).unwrap()).unwrap(), 1);
+    drop(guard);
+}
+
+// invariant: P-5 — replicate a username retirement + new handle; both resolve
+// to the same agent_id.
+#[tokio::test]
+async fn invariant_p5_remote_username_ops_resolve_old_and_new() {
+    let dir = temp_dir("p5-remote");
+    let store = MeshStore::open(&dir.join("db.sqlite")).await.unwrap();
+    let agent = AgentId::mint();
+    let now = Utc::now();
+
+    let op_old = op_for_username(&agent, "planner-bot-1111", true, now, OpId::mint());
+    assert!(store.apply_remote_op(&op_old).await.unwrap());
+    let later = now + Duration::seconds(1);
+    let op_retire = op_for_username(&agent, "planner-bot-1111", false, later, OpId::mint());
+    let op_new = op_for_username(&agent, "planner-lead", true, later, OpId::mint());
+    assert!(store.apply_remote_op(&op_retire).await.unwrap());
+    assert!(store.apply_remote_op(&op_new).await.unwrap());
+
+    let old = store.resolve_handle("planner-bot-1111").await.unwrap().unwrap();
+    assert_eq!(old.agent_id, agent, "retired handle must still resolve");
+    let new = store.resolve_handle("planner-lead").await.unwrap().unwrap();
+    assert_eq!(new.agent_id, agent, "current handle must resolve");
+}
+
+// invariant: P-6 — replicate a session demotion + new primary; the old session
+// still resolves to the same agent.
+#[tokio::test]
+async fn invariant_p6_remote_session_ops_resolve_old() {
+    let dir = temp_dir("p6-remote");
+    let store = MeshStore::open(&dir.join("db.sqlite")).await.unwrap();
+    let agent = AgentId::mint();
+    let now = Utc::now();
+
+    let op_p = op_for_session(&agent, "ses_abc12345", true, now, OpId::mint());
+    assert!(store.apply_remote_op(&op_p).await.unwrap());
+    let later = now + Duration::seconds(1);
+    let op_demote = op_for_session(&agent, "ses_abc12345", false, later, OpId::mint());
+    let op_new = op_for_session(&agent, "ses_new45678", true, later, OpId::mint());
+    assert!(store.apply_remote_op(&op_demote).await.unwrap());
+    assert!(store.apply_remote_op(&op_new).await.unwrap());
+
+    let old = store.resolve_handle("ses_abc12345").await.unwrap().unwrap();
+    assert_eq!(old.agent_id, agent, "old session must still resolve");
+}
+
+// invariant: S-2 — applying the same alias op twice is a no-op the second time
+// (dedup by op_id).
+#[tokio::test]
+async fn invariant_s2_alias_op_dedup() {
+    let dir = temp_dir("s2-alias");
+    let store = MeshStore::open(&dir.join("db.sqlite")).await.unwrap();
+    let agent = AgentId::mint();
+    let op = op_for_username(&agent, "planner-lead", true, Utc::now(), OpId::mint());
+
+    assert!(store.apply_remote_op(&op).await.unwrap());
+    assert!(!store.apply_remote_op(&op).await.unwrap(), "second apply must be deduped");
+    assert_eq!(store.ops_since(None, 100).await.unwrap().len(), 1);
+}
+
+// register_identity (create path) appends agent + username + session ops.
+#[tokio::test]
+async fn invariant_register_appends_agent_username_session_ops() {
+    let dir = temp_dir("reg-ops");
+    let store = MeshStore::open(&dir.join("db.sqlite")).await.unwrap();
+    let a = register(&store, "Planner Bot", "ses_abc12345").await;
+
+    let ops = store.ops_since(None, 100).await.unwrap();
+    let entities: Vec<&str> = ops.iter().map(|o| o.entity.as_str()).collect();
+    assert!(entities.contains(&"agent"), "entities={entities:?}");
+    assert!(entities.contains(&"username"), "entities={entities:?}");
+    assert!(entities.contains(&"session"), "entities={entities:?}");
+
+    let agent_op = ops.iter().find(|o| o.entity == "agent").unwrap();
+    let p: mesh_domain::AgentProfile = serde_json::from_value(agent_op.payload.clone()).unwrap();
+    assert_eq!(p.username, a.username);
+    assert_eq!(p.session_id, "ses_abc12345");
 }

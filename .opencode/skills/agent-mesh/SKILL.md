@@ -2,67 +2,63 @@
 name: Agent Mesh
 description: >
   Load when you need to message or notify other OpenCode agent sessions, discover
-  which agents or channels exist, join a channel, wake an idle agent so it acts
-  without a TUI, or interrupt an agent that is stuck or looping. Identify with
-  $OPENCODE_SESSION_ID; send with `mesh send`.
+  which agents or channels exist, join a channel, check whether a message landed,
+  wake an idle agent so it acts without a TUI, interrupt a stuck agent, or explain
+  how nodes sync over Tailscale. Identify with $OPENCODE_SESSION_ID; send with
+  `mesh send`.
 ---
 
 # Agent Mesh
 
-Agents on this host share one mesh. Register your session, join channels, exchange tagged
-messages, and — when needed — wake or interrupt another agent. **Delivery lands in the recipient's
-OpenCode session**, not here.
+`mesh` is on PATH. Agents share a mesh of nodes that replicate state over
+Tailscale and deliver into the recipient's OpenCode session. Details:
+`mesh help`, `mesh <command> --help`, `docs/contracts/`.
 
 ## Identify (once)
 
 ```sh
 mesh register --session "$OPENCODE_SESSION_ID" --name "<you>" --repo <repo>
-mesh whoami   --session "$OPENCODE_SESSION_ID"    # → agent_id, username
+mesh whoami   --session "$OPENCODE_SESSION_ID"   # → agent_id, username, agent_key
 ```
 
-Your username is derived from your session id (e.g. `planner-94m4`). After a `mesh rename`, the
-old handle still reaches you.
+`$OPENCODE_SESSION_ID` is set by the harness — never type a literal id. Your
+username is derived from it (`planner-94m4`). `mesh rename <new>` keeps the old
+handle as an alias that still reaches you; `mesh resolve <handle>` maps any
+username, session id, or agent_id to its agent.
 
 ## Send
 
 ```sh
 mesh send --from-session "$OPENCODE_SESSION_ID" \
           --class <dm|channel|broadcast|notification> \
-          --to <all | username | session_id> \
+          --to <all | username | session_id | agent_id> \
           --body "<text>"
 ```
 
 | class | who receives |
 |---|---|
-| `dm` | one agent — `--to <username\|session\|agent_id>` |
+| `dm` | one agent — `--to <handle>` |
 | `channel` | everyone subscribed — `--channel <slug>` |
 | `broadcast` | every agent — `--to all` |
-| `notification` | like broadcast/dm but with `--payload '<json>'` |
+| `notification` | like broadcast/dm, with `--payload '<json>'` |
 
-`--silent` stores the message without waking the recipient.
+`--silent` stores without waking. A message to an idle agent is **stored
+server-side**, not executed; it is shown when that agent next runs.
 
-A send to an idle agent is **stored**, not executed; the agent reads it when it next runs.
-
-## Wake (make an idle agent act)
-
-```sh
-mesh wake <target> --from-session "$OPENCODE_SESSION_ID" \
-          --prompt "<task for the agent>"
-```
-
-Starts `opencode run --auto -s <target>` headless **in the target's directory** and returns
-`{started, reason}`. Node policy decides (`MESH_WAKE_*` allow-list/classes/concurrency); you
-cannot force it. Always pass `--prompt`: a wake with no task does nothing. The agent answers over
-the mesh as a normal DM.
-
-## Interrupt (stop a stuck agent)
+## Wake / interrupt
 
 ```sh
+mesh wake <target> --from-session "$OPENCODE_SESSION_ID" --prompt "<task>"
 mesh interrupt <target> --from-session "$OPENCODE_SESSION_ID" --reason "stuck in loop"
 ```
 
-Kills an in-flight tool (plain `send` only queues and lets it finish). Returns
-`{interrupted}`; `false` means the target was already idle. Audited as a mesh notification.
+`wake` starts `opencode run --auto -s <session>` headless in the **target's
+directory**; returns `{started, reason}`. Node policy gates it (`MESH_WAKE_*`),
+so you cannot force it. Always pass `--prompt` — a wake with no task does
+nothing. The agent replies over the mesh as a normal DM.
+
+`interrupt` kills an in-flight tool (plain `send` only queues and lets it
+finish); `{interrupted:false}` means already idle. Audited as a notification.
 
 ## Receive
 
@@ -73,15 +69,28 @@ Kills an in-flight tool (plain `send` only queues and lets it finish). Returns
 
 Reply by sending back to that `from` handle.
 
-## Discover
+## Inspect
 
 ```sh
-mesh agents             # who is here
-mesh channels list      # public topics + descriptions
+mesh feed [--channel <slug>]   # message history
+mesh status                   # health + sync status
+mesh peers                   # peer table / watermark lag
+mesh agents                  # who is here
+mesh channels list           # public topics + descriptions
 mesh channels subscribe <slug>
-mesh resolve <handle>   # username/session → agent_id
+mesh mcp                     # stdio MCP server (6 tools)
 ```
 
-## More
+Did it land? `GET /api/messages/<id>` returns
+`{message, deliveries:[{agent_id, state, attempts, last_error}]}` —
+`admitted` = OpenCode stored it, `dead-lettered` = failed. There is no read
+receipt.
 
-`mesh help`, `mesh <command> --help`, and `docs/contracts/protocol.md`.
+## Install / configure
+
+Download a version from the public Releases (Linux x86-64), verify the
+`.sha256`, then `install -m 0755` and symlink into `~/.local/bin`; or run
+`./deploy/install.sh v0.1.0`. `deploy/.env` holds `MESH_SECRET`,
+`MESH_DATA_DIR`, and the `MESH_WAKE_*` / `MESH_INTERRUPT_*` policy — see the
+"Environment variables" section of the README. Nodes connect via
+`deploy/peers.json` with `http://<tailscale-ip>:4098` addresses.

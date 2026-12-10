@@ -55,6 +55,48 @@ cargo build --release --bin mesh -p mesh-app
 install -m 0755 target/release/mesh deploy/bin/mesh   # symlink already points here
 ```
 
+## Environment variables
+
+Copy `.env.example` → `.env` and edit; `mesh serve` loads it at startup (real
+environment wins). The full contract is `docs/contracts/config.md` and the main
+README's "Environment variables" section.
+
+| Var | Default | Purpose |
+|---|---|---|
+| `MESH_DATA_DIR` | `$XDG_DATA_HOME/agent-mesh` or `~/.local/share/agent-mesh` | Root for DB/identity/peers (`0700`). Set to this `deploy/` folder. |
+| `MESH_DB_PATH` | `<data_dir>/mesh.db` | Turso file. |
+| `MESH_IDENTITY_PATH` | `<data_dir>/node_identity.json` | Node id (`0600`). |
+| `MESH_PEERS_PATH` | `<data_dir>/peers.json` | Peer table (`0600`). |
+| `MESH_LOCAL_BIND` | `127.0.0.1:4097` | Local API (CLI/MCP/UI). |
+| `MESH_PEER_BIND` | `0.0.0.0:4098` | Peer API (Tailscale). |
+| `MESH_SECRET` | unset | Shared bearer; **unset ⇒ peer API off** (single-node). |
+| `MESH_UI_TOKEN` | unset | Require this token from the browser UI. |
+| `MESH_ALLOW_PUBLIC_LOCAL` | unset | `1` allows a non-loopback `MESH_LOCAL_BIND`. |
+| `MESH_OPENCODE_PORT` | auto-discovered | Local `opencode serve` port. **Leave unset** — it picks an ephemeral port. |
+| `OPENCODE_SERVER_USERNAME` | `opencode` | Basic-auth username. |
+| `OPENCODE_SERVER_PASSWORD` | auto-discovered | Unset ⇒ no auth header. |
+| `MESH_SYNC_TICK` | `15s` | Per-peer pull interval. |
+| `MESH_DELIVERY_TICK` | `2s` | Delivery worker interval. |
+| `MESH_DELIVERY_MAX_ATTEMPTS` | `12` | Attempts before dead-letter. |
+| `MESH_LOG_LEVEL` | `info` | `error`/`warn`/`info`/`debug`. |
+| `MESH_WAKE_ENABLED` | `true` | May the node start headless runs. |
+| `MESH_WAKE_ONLY_FROM` | empty (nobody) | Comma list of ids/usernames/sessions allowed to wake; operator always may. |
+| `MESH_WAKE_CLASSES` | `dm` | Classes that auto-wake on delivery. |
+| `MESH_WAKE_MAX_CONCURRENT` | `2` | Max simultaneous headless runs. |
+| `MESH_WAKE_COOLDOWN` | `30s` | Per-target cooldown between wakes. |
+| `MESH_INTERRUPT_ONLY_FROM` | empty (nobody) | Comma list allowed to interrupt; operator always may. |
+| `MESH_INTERRUPT_REQUIRE_REASON` | `false` | `true` ⇒ interrupt without `--reason` is `422`. |
+| `MESH_AGENT_ID` | unset | Default acting agent id for CLI/MCP. |
+
+OpenCode port/password are discovered from `~/.local/state/opencode/service.json`
+when unset; explicit env wins. Bools take only `true`/`false`/`1`/`0`, lists are
+comma-separated, durations use `s`/`m`/`h`/`d`.
+
+Knobs that appear in `docs/contracts/config.md` but are **not yet wired into the
+binary** (documented, no effect today): `MESH_LOG_DIR`, `MESH_PUBLIC_URL`,
+`MESH_SYNC_PAGE`, `MESH_SYNC_MAX_BACKOFF`, `MESH_TOMBSTONE_TTL`,
+`MESH_DELIVERY_MAX_BACKOFF`, `MESH_RETENTION`.
+
 ## Run the node
 
 ```sh

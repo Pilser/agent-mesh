@@ -15,23 +15,33 @@ deploy/
 
 ## Install the binary
 
-The binary is built by CI and published as the `mesh-release` artifact. It is
-**not** committed. It lives at `deploy/bin/mesh` (user-owned, no sudo) and is
-symlinked into `~/.local/bin` (on PATH). Replacing `deploy/bin/mesh` updates
-every session instantly — the symlink never changes.
+The binary is built by CI and published as a **versioned GitHub Release asset**
+(`mesh-linux-x86_64` + `.sha256`). It is **not** committed. It lives at
+`deploy/bin/mesh` (user-owned, no sudo) and is symlinked into `~/.local/bin` (on
+PATH). Replacing `deploy/bin/mesh` updates every session instantly — the symlink
+never changes.
 
 ```sh
-./deploy/install.sh <run-id>      # from a green task=release / task=all run
+./deploy/install.sh v0.1.0        # download a released version (no gh needed)
 ```
 
 Manual equivalent:
 
 ```sh
-gh run download <run-id> -n mesh-release -D /tmp/mesh-rel
-install -m 0755 /tmp/mesh-rel/mesh deploy/bin/mesh
+VERSION=v0.1.0
+curl -fL -o /tmp/mesh-linux-x86_64 \
+  "https://github.com/Pilser/agent-mesh/releases/download/${VERSION}/mesh-linux-x86_64"
+curl -fL -o /tmp/mesh-linux-x86_64.sha256 \
+  "https://github.com/Pilser/agent-mesh/releases/download/${VERSION}/mesh-linux-x86_64.sha256"
+(cd /tmp && sha256sum -c mesh-linux-x86_64.sha256)
+install -m 0755 /tmp/mesh-linux-x86_64 deploy/bin/mesh
 ln -sf "$PWD/deploy/bin/mesh" ~/.local/bin/mesh    # user-owned, no sudo
 mesh --version
 ```
+
+For an unreleased CI build, pass a run id instead: `./deploy/install.sh <run-id>`
+downloads the `mesh-release` artifact (needs `gh`). To publish a version:
+`gh workflow run mesh-ci.yml -f task=publish -f version=v0.2.0`.
 
 **Why no `/usr/local/bin`:** that path is root-owned, so every fix needs sudo.
 `~/.local/bin` is already on PATH for every session and the binary is yours to

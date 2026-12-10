@@ -1,25 +1,35 @@
 #!/usr/bin/env bash
 # Install the CI-built `mesh` binary (user-owned) and (re)start the node.
 #
-#   ./deploy/install.sh <run-id>
+#   ./deploy/install.sh v0.1.0     # released version (curl, no gh)
+#   ./deploy/install.sh 47539310648 # unreleased CI run artifact (needs gh)
 #
-# Fetches the `mesh-release` artifact from a green CI run, installs it to
-# deploy/bin (no sudo), and links it into ~/.local/bin so every session on
-# PATH resolves it. Replacing deploy/bin/mesh updates all sessions instantly.
+# Replacing deploy/bin/mesh updates every session instantly: ~/.local/bin/mesh
+# is a symlink to it, so nothing else needs to change.
 set -euo pipefail
 
-RUN_ID="${1:?usage: deploy/install.sh <github-run-id>}"
+ARG="${1:?usage: deploy/install.sh <version|run-id>}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-echo "→ downloading mesh-release from run $RUN_ID"
-gh run download "$RUN_ID" -n mesh-release -D "$TMP"
+if [[ "$ARG" == v* ]]; then
+  BASE="https://github.com/Pilser/agent-mesh/releases/download/$ARG"
+  ASSET="mesh-linux-x86_64"
+  echo "→ downloading release $ARG"
+  curl -fL -o "$TMP/$ASSET" "$BASE/$ASSET"
+  curl -fL -o "$TMP/$ASSET.sha256" "$BASE/$ASSET.sha256"
+  (cd "$TMP" && sha256sum -c "$ASSET.sha256")
+  BIN="$TMP/$ASSET"
+else
+  echo "→ downloading mesh-release artifact from run $ARG"
+  gh run download "$ARG" -n mesh-release -D "$TMP"
+  BIN="$TMP/mesh"
+fi
 
 echo "→ installing to $HERE/bin (user-owned)"
 mkdir -p "$HERE/bin"
-cp "$TMP/mesh" "$HERE/bin/mesh"
-chmod 0755 "$HERE/bin/mesh"
+install -m 0755 "$BIN" "$HERE/bin/mesh"
 
 echo "→ linking into ~/.local/bin (on PATH, no sudo)"
 mkdir -p "$HOME/.local/bin"

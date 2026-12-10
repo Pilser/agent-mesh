@@ -7,7 +7,11 @@ name: mesh-ci
 #   gh workflow run mesh-ci.yml -f task=test
 #   gh workflow run mesh-ci.yml -f task=test   -f package=mesh-store
 #   gh workflow run mesh-ci.yml -f task=release
+#   gh workflow run mesh-ci.yml -f task=publish -f version=v0.1.0
 #   gh workflow run mesh-ci.yml -f task=all
+#
+# `publish` builds the binary and attaches it to a versioned GitHub Release,
+# so users can download it without cloning or building.
 #
 # On push / PR the default gate is `check` for the whole workspace.
 
@@ -20,12 +24,16 @@ on:
       task:
         description: What to run
         type: choice
-        options: [check, test, release, all]
+        options: [check, test, release, publish, all]
         default: check
       package:
         description: Optional crate for check/test (e.g. mesh-store). Empty = workspace.
         type: string
         default: ""
+      version:
+        description: Release tag for publish (e.g. v0.1.0). Ignored by other tasks.
+        type: string
+        default: "v0.1.0"
 
 concurrency:
   group: mesh-ci-${{ github.ref }}
@@ -40,6 +48,8 @@ jobs:
     name: ${{ github.event.inputs.task || 'check' }}${{ github.event.inputs.package && format(' ({0})', github.event.inputs.package) || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: write   # needed by `gh release create`
     steps:
       - uses: actions/checkout@v4
 
@@ -81,7 +91,7 @@ jobs:
       # -------------------------------------------------------------- release
       # Exactly one release build: the `mesh` binary. Nothing else.
       - name: cargo build --release
-        if: steps.task.outputs.task == 'release' || steps.task.outputs.task == 'all'
+        if: steps.task.outputs.task == 'release' || steps.task.outputs.task == 'publish' || steps.task.outputs.task == 'all'
         run: cargo build --release --bin mesh -p mesh-app
 
       # ------------------------------------------------------------------ all
@@ -94,9 +104,31 @@ jobs:
         run: cargo test --workspace
 
       - name: Upload release binary
-        if: steps.task.outputs.task == 'release' || steps.task.outputs.task == 'all'
+        if: steps.task.outputs.task == 'release' || steps.task.outputs.task == 'publish' || steps.task.outputs.task == 'all'
         uses: actions/upload-artifact@v4
         with:
           name: mesh-release
           path: target/release/mesh
           if-no-files-found: error
+
+      # -------------------------------------------------------------- publish
+      # Versioned GitHub Release with the binary attached. Re-running with the
+      # same version uploads/replaces the asset; it never deletes the release.
+      - name: Publish GitHub Release
+        if: steps.task.outputs.task == 'publish'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ github.event.inputs.version }}
+        run: |
+          set -euo pipefail
+          asset="mesh-linux-x86_64"
+          cp target/release/mesh "$asset"
+          sha256sum "$asset" > "${asset}.sha256"
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release upload "$VERSION" "$asset" "${asset}.sha256" --clobber
+          else
+            gh release create "$VERSION" "$asset" "${asset}.sha256" \
+              --title "Agent Mesh $VERSION" --generate-notes
+          fi
+          gh release view "$VERSION" --json tagName,url,assets \
+            --jq '.tagName, .url, (.assets[].name)'

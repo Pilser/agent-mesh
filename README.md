@@ -19,6 +19,36 @@ Read in this order:
 `AGENTS.md` holds the build discipline (subagents never build, 500-line files, one owner per file
 set).
 
+## Get the binary
+
+Public repo, releases published by CI. Linux x86-64:
+
+```sh
+VERSION=v0.1.0
+curl -fL -o mesh \
+  "https://github.com/Pilser/agent-mesh/releases/download/${VERSION}/mesh-linux-x86_64"
+chmod +x mesh
+./mesh --version
+```
+
+Verify with the checksum published alongside it:
+
+```sh
+curl -fL -o mesh-linux-x86_64.sha256 \
+  "https://github.com/Pilser/agent-mesh/releases/download/${VERSION}/mesh-linux-x86_64.sha256"
+sha256sum -c mesh-linux-x86_64.sha256
+```
+
+Then `./deploy/install.sh "$VERSION"` (see `deploy/README.md`), or just:
+
+```sh
+install -m 0755 mesh ~/.local/bin/mesh     # ~/.local/bin is on PATH
+cp deploy/.env.example deploy/.env         # edit MESH_SECRET etc.
+mesh init && mesh serve
+```
+
+To cut a new release: `gh workflow run mesh-ci.yml -f task=publish -f version=v0.2.0`.
+
 ## Layout
 
 ```

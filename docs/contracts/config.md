@@ -90,7 +90,9 @@ The binary does not speak the Tailscale API. Deployment guidance only:
 
 - Each node joins the tailnet; peers reach each other on their `100.x.y.z` addresses or MagicDNS
   names.
-- `mesh peer add <node_id> <tailscale-name>:4098` wires one directed pull. Because full mesh,
+- `mesh peers add <node_id> http://<tailscale-ip>:4098` wires one directed pull. The address
+  **must include the `http://` scheme** (it is used verbatim as a reqwest base URL; omitting it
+  fails with `http error: builder error`). Because full mesh,
   every node lists every other node.
 - No inbound public port is opened. Tailscale ACLs restrict which machines may reach `4098`.
 

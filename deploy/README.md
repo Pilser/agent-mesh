@@ -116,3 +116,21 @@ session here) can call `mesh …`.
 - **Peer API** (node↔node): `:4098` — only bound when `MESH_SECRET` is set.
 
 Expose the UI with cloudflared; never tunnel `:4098`.
+
+## Connect two nodes over Tailscale
+
+Every node needs the **same `MESH_SECRET`** and its own `deploy/.env` with
+`MESH_DATA_DIR` pointing at its local `deploy/` folder. `mesh init` mints that
+node's id. Then on **each** node write `deploy/peers.json` pointing at the other
+(include `http://` — used verbatim as a URL), and start `mesh serve`:
+
+```json
+[ { "node_id": "<other-node-id>", "addr": "http://100.115.76.66:4098" } ]
+```
+
+```sh
+mesh peers                           # or check /api/sync/status
+```
+
+Sync is full mesh over the Tailscale IPs; `/api/sync/status` shows
+`last_success` and the advancing `watermark` when it converges.

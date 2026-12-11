@@ -43,6 +43,13 @@ For an unreleased CI build, pass a run id instead: `./deploy/install.sh <run-id>
 downloads the `mesh-release` artifact (needs `gh`). To publish a version:
 `gh workflow run mesh-ci.yml -f task=publish -f version=v0.2.0`.
 
+**PATH:** `~/.local/bin` is on PATH for login and interactive shells, so any
+OpenCode agent session can run `mesh` directly in the terminal. If it is missing
+from your PATH, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` and
+`~/.profile`. Note that `ssh <host> '<cmd>'` is a non-login shell and does not
+read those files — use a login shell (`ssh -t <host> bash -l`) or an absolute
+path in that case.
+
 **Why no `/usr/local/bin`:** that path is root-owned, so every fix needs sudo.
 `~/.local/bin` is already on PATH for every session and the binary is yours to
 replace freely.
@@ -96,6 +103,29 @@ Knobs that appear in `docs/contracts/config.md` but are **not yet wired into the
 binary** (documented, no effect today): `MESH_LOG_DIR`, `MESH_PUBLIC_URL`,
 `MESH_SYNC_PAGE`, `MESH_SYNC_MAX_BACKOFF`, `MESH_TOMBSTONE_TTL`,
 `MESH_DELIVERY_MAX_BACKOFF`, `MESH_RETENTION`.
+
+## Install the skill (global)
+
+The skill is git-tracked at `.opencode/skills/agent-mesh/SKILL.md` (ID
+`agent-mesh`, with a `version` in its frontmatter). Install it globally so every
+OpenCode agent session on this machine discovers it:
+
+```sh
+cd ~/pilserlabs/agent-mesh     # or your checkout
+mkdir -p ~/.config/opencode/skills
+ln -sfn "$PWD/.opencode/skills/agent-mesh" ~/.config/opencode/skills/agent-mesh
+```
+
+It is a **symlink to the tracked file**, so `git pull` updates the skill here
+automatically; the `version` field shows which revision is installed. Check with:
+
+```sh
+readlink -f ~/.config/opencode/skills/agent-mesh/SKILL.md
+head -4 ~/.config/opencode/skills/agent-mesh/SKILL.md
+```
+
+Automatic install/version-upgrade of the skill from GitHub is a future request
+(issue #3) — not available today.
 
 ## Run the node
 

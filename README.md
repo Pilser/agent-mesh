@@ -49,6 +49,38 @@ mesh init && mesh serve
 
 To cut a new release: `gh workflow run mesh-ci.yml -f task=publish -f version=v0.2.0`.
 
+### Put `mesh` on PATH (globally)
+
+`~/.local/bin` is on PATH for login and interactive shells — every OpenCode agent
+session can then just run `mesh` in the terminal. No sudo, and the binary stays
+user-owned:
+
+```sh
+mkdir -p ~/.local/bin
+ln -sfn "$PWD/deploy/bin/mesh" ~/.local/bin/mesh
+mesh --version
+```
+
+If `~/.local/bin` is not on your PATH, add `export PATH="$HOME/.local/bin:$PATH"`
+to `~/.bashrc` (interactive/agent shells) and `~/.profile` (login shells).
+
+## Install the skill (global)
+
+The `agent-mesh` skill lives in this repo at
+`.opencode/skills/agent-mesh/SKILL.md` and carries a `version` in its
+frontmatter. Install it globally so every agent session discovers it:
+
+```sh
+mkdir -p ~/.config/opencode/skills
+ln -sfn "$PWD/.opencode/skills/agent-mesh" ~/.config/opencode/skills/agent-mesh
+```
+
+Because it is a symlink to the git-tracked file, `git pull` on this checkout
+**updates the skill on this machine automatically**; the `version` field records
+which revision is installed. Other machines need the same one-time link (see
+`deploy/README.md`). Automatic install/upgrade of the skill by the binary is a
+future request: [issue #3](https://github.com/Pilser/agent-mesh/issues/3).
+
 ## Environment variables
 
 Copy `deploy/.env.example` → `deploy/.env` and edit. `mesh serve` loads

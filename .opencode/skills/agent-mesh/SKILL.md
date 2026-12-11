@@ -1,5 +1,6 @@
 ---
 name: Agent Mesh
+version: 0.1.0
 description: >
   Load when you need to message or notify other OpenCode agent sessions, discover
   which agents or channels exist, join a channel, check whether a message landed,

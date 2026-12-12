@@ -162,6 +162,51 @@ async fn ensure_node_id(conn: &Connection) -> Result<NodeId, StoreError> {
     Ok(id)
 }
 
+/// Backfill missing `usernames` / `session_aliases` rows from the
+/// denormalized `agents` columns (invariant: P-5). Agents registered before
+/// the alias replication existed (pre-PR #2) carry a profile on peers but no
+/// alias rows, so `/api/resolve/<username>` 404s despite the profile being
+/// present. Set-based and idempotent on every open:
+/// - usernames: insert the agent's current handle (`current=1`) only when no
+///   row exists for that username (`username` is the PK, so the guard is on
+///   the username alone — a handle owned by another agent is left alone
+///   rather than erroring the open). Empty handles (the v2 default for
+///   pre-v2 rows) are skipped.
+/// - session_aliases: insert the agent's `session_id` as primary only when
+///   the agent has NO primary alias row and that session is not already an
+///   alias row. An existing primary for a different session is never
+///   demoted; an existing (secondary) row for this session is left alone.
+/// - Timestamps/`updated_by` are copied from the agent row, following the
+///   identity.rs row shapes. Deleted (`deleted=1`) agents are skipped, so a
+///   tombstoned agent is never resurrected.
+/// These are local heals only: no ops are appended (the rows are derived
+/// from already-replicated profile data, not a new logical write).
+pub(crate) async fn backfill_aliases_conn(conn: &Connection) -> Result<(), StoreError> {
+    conn.execute(
+        "INSERT INTO usernames (username, agent_id, current, created_at, updated_at, updated_by) \
+         SELECT a.username, a.agent_id, 1, a.updated_at, a.updated_at, a.updated_by \
+         FROM agents a \
+         WHERE a.deleted = 0 AND a.username <> '' \
+           AND NOT EXISTS (SELECT 1 FROM usernames u WHERE u.username = a.username)",
+        Params::Positional(vec![]),
+    )
+    .await
+    .map_err(StoreError::db)?;
+    conn.execute(
+        "INSERT INTO session_aliases (session_id, agent_id, \"primary\", created_at, updated_at, updated_by) \
+         SELECT a.session_id, a.agent_id, 1, a.updated_at, a.updated_at, a.updated_by \
+         FROM agents a \
+         WHERE a.deleted = 0 AND a.session_id <> '' \
+           AND NOT EXISTS (SELECT 1 FROM session_aliases s \
+                           WHERE s.agent_id = a.agent_id AND s.\"primary\" = 1) \
+           AND NOT EXISTS (SELECT 1 FROM session_aliases s2 WHERE s2.session_id = a.session_id)",
+        Params::Positional(vec![]),
+    )
+    .await
+    .map_err(StoreError::db)?;
+    Ok(())
+}
+
 impl MeshStore {
     /// Open (or create) the store at `path`. Creates parent directories,
     /// applies pragmas before any table exists, migrates, and reads the node
@@ -196,12 +241,21 @@ impl MeshStore {
             migrate::drain_query(&conn, sql).await?;
         }
         migrate::migrate(&conn).await?;
+        backfill_aliases_conn(&conn).await?;
 
         let node_id = ensure_node_id(&conn).await?;
         Ok(Self {
             node_id,
             conn: Arc::new(Mutex::new(conn)),
         })
+    }
+
+    /// Backfill missing alias rows (see [`backfill_aliases_conn`]) under the
+    /// store lock. Run automatically on every [`MeshStore::open`]; exposed
+    /// crate-internally so tests can exercise the heal without a reopen.
+    pub(crate) async fn backfill_aliases(&self) -> Result<(), StoreError> {
+        let guard = self.lock().await;
+        backfill_aliases_conn(&guard).await
     }
 
     /// This node's stable identity.

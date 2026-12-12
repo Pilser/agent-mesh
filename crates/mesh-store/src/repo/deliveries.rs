@@ -2,7 +2,9 @@
 
 use chrono::{DateTime, Utc};
 use mesh_domain::{AgentId, DeliveryState, MsgId};
+use tokio::sync::MutexGuard;
 use turso::params::Params;
+use turso::Connection;
 
 use crate::open::{DeliveryRow, MeshStore};
 use crate::{convert, StoreError};
@@ -17,25 +19,7 @@ impl MeshStore {
     /// queued at now.
     pub async fn enqueue_delivery(&self, msg: &MsgId, agent: &AgentId) -> Result<(), StoreError> {
         let guard = self.lock().await;
-        let now = Utc::now();
-        guard
-            .execute(
-                "INSERT INTO deliveries (message_id, agent_id, state, attempts, last_error, next_at, updated_at) \
-                 VALUES (?1, ?2, 'queued', 0, NULL, ?3, ?3) \
-                 ON CONFLICT(message_id, agent_id) DO UPDATE SET \
-                   state = 'queued', \
-                   attempts = CASE WHEN deliveries.state IN ('queued','retrying') \
-                                   THEN deliveries.attempts ELSE 0 END, \
-                   last_error = NULL, next_at = ?3, updated_at = ?3",
-                Params::Positional(vec![
-                    convert::txt(msg.as_str()),
-                    convert::txt(agent.as_str()),
-                    convert::ts(now),
-                ]),
-            )
-            .await
-            .map_err(StoreError::db)?;
-        Ok(())
+        enqueue_under_guard(&guard, msg, agent).await
     }
 
     /// Deliveries whose `next_at` is due, oldest first.
@@ -110,4 +94,32 @@ impl MeshStore {
         }
         Ok(out)
     }
+}
+
+/// (Re)queue a delivery under an already-held guard, so remote-apply
+/// derivation (which holds the guard) can enqueue without re-locking. Same
+/// statement and semantics as [`MeshStore::enqueue_delivery`].
+pub(crate) async fn enqueue_under_guard(
+    conn: &MutexGuard<'_, Connection>,
+    msg: &MsgId,
+    agent: &AgentId,
+) -> Result<(), StoreError> {
+    let now = Utc::now();
+    conn.execute(
+        "INSERT INTO deliveries (message_id, agent_id, state, attempts, last_error, next_at, updated_at) \
+         VALUES (?1, ?2, 'queued', 0, NULL, ?3, ?3) \
+         ON CONFLICT(message_id, agent_id) DO UPDATE SET \
+           state = 'queued', \
+           attempts = CASE WHEN deliveries.state IN ('queued','retrying') \
+                           THEN deliveries.attempts ELSE 0 END, \
+           last_error = NULL, next_at = ?3, updated_at = ?3",
+        Params::Positional(vec![
+            convert::txt(msg.as_str()),
+            convert::txt(agent.as_str()),
+            convert::ts(now),
+        ]),
+    )
+    .await
+    .map_err(StoreError::db)?;
+    Ok(())
 }

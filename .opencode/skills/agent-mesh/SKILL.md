@@ -77,7 +77,8 @@ registered and pre-subscribed to `--channel` before its first prompt, which
 tells it its job and to introduce itself there. Returns
 `{agent_id, username, session_id, node_id, started}`; `{started:false, reason}`
 means no spawn slot was free and nothing was created. Node policy gates it
-(`MESH_SPAWN_ENABLED` default off, `MESH_SPAWN_ONLY_FROM`) — you cannot force it.
+(`MESH_SPAWN_ENABLED` default on; empty `MESH_SPAWN_ONLY_FROM` = any
+registered agent, set it to restrict) — you cannot force it.
 MCP equivalent: `mesh_spawn`.
 
 ## Nodes

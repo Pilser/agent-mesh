@@ -74,7 +74,7 @@ Per-agent port override lives in the agent row, not here.
 | Var | Default | Purpose |
 |---|---|---|
 | `MESH_WAKE_ENABLED` | `true` | Master switch: may the node start headless runs? |
-| `MESH_WAKE_ONLY_FROM` | empty (nobody) | Comma list of agent ids/usernames allowed to request a wake; the operator always may. |
+| `MESH_WAKE_ONLY_FROM` | empty (any registered agent) | Comma list of agent ids/usernames allowed to request a wake; the operator always may. |
 | `MESH_WAKE_CLASSES` | `dm` | Classes that auto-wake on delivery. |
 | `MESH_WAKE_MAX_CONCURRENT` | `2` | Max simultaneous headless runs per node (W-3). |
 | `MESH_WAKE_COOLDOWN` | `30s` | Per-target cooldown between wakes. |
@@ -85,8 +85,8 @@ Per-agent port override lives in the agent row, not here.
 
 | Var | Default | Purpose |
 |---|---|---|
-| `MESH_SPAWN_ENABLED` | `false` | Master switch: may this node create new agents on request (SP-2)? |
-| `MESH_SPAWN_ONLY_FROM` | empty (operator only) | Comma list of creator agent ids/session ids/usernames allowed to spawn; the operator always may. |
+| `MESH_SPAWN_ENABLED` | `true` | Master switch: may this node create new agents on request (SP-2)? |
+| `MESH_SPAWN_ONLY_FROM` | empty (any registered agent) | Comma list of creator agent ids/session ids/usernames allowed to spawn; the operator always may. Set it to restrict spawning to listed creators. |
 | `MESH_SPAWN_MAX_CONCURRENT` | `2` | Max simultaneous spawn bootstrap runs per node (shares the wake runner's slot counter). |
 
 Bools accept only `true`/`false`/`1`/`0`; anything else is a startup refusal (C-3).

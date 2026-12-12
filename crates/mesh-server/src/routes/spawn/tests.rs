@@ -14,8 +14,9 @@ fn node(id: &str, name: &str) -> NodeProfile {
     }
 }
 
-// invariant: SP-2 — operator always; empty list denies non-operators;
-// agent_id / session id / username each match.
+// invariant: SP-2 — operator always; empty list allows any identified
+// creator but denies one with no identity at all; agent_id / session id /
+// username each match a non-empty list.
 #[test]
 fn sp2_allow_list_matrix() {
     let empty: Vec<String> = vec![];
@@ -26,13 +27,29 @@ fn sp2_allow_list_matrix() {
         Some("alice"),
         true
     ));
-    assert!(!spawn_requester_allowed(
+    // Empty list: any identified creator passes, by any one identifier.
+    assert!(spawn_requester_allowed(
         &empty,
         Some("ag_1"),
         Some("ses_1"),
         Some("alice"),
         false
     ));
+    assert!(spawn_requester_allowed(
+        &empty,
+        None,
+        Some("ses_1"),
+        None,
+        false
+    ));
+    assert!(spawn_requester_allowed(
+        &empty,
+        None,
+        None,
+        Some("alice"),
+        false
+    ));
+    // No identity at all (and not the operator) is denied even then.
     assert!(!spawn_requester_allowed(&empty, None, None, None, false));
     let by_agent = vec!["ag_1".to_owned()];
     assert!(spawn_requester_allowed(

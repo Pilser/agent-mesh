@@ -61,7 +61,7 @@ one channel, one message; two opens are idempotent.
 
 | WP | PRs | Invariants | Status | Notes |
 |---|---|---|---|---|
-| [WP-M11](WP-M11-skill-sync.md) Skill auto-update | PR-H (#18) | SK-1…SK-3 | done | Auto at serve boot + `mesh skill sync [--check]`; frontmatter-version compare, update-only-if-newer, atomic writes, `MESH_SKILL_SYNC=off` opt-out. CI check + mesh-app tests green (one fix round: unterminated frontmatter → no version). Closes #3/#17. Skill content + version bump land with the next release. |
+| [WP-M11](WP-M11-skill-sync.md) Skill auto-update | PR-H (#18) | SK-1…SK-3 | done | Auto at serve boot + `mesh skill sync [--check]`; frontmatter-version compare, update-only-if-newer, atomic writes, `MESH_SKILL_SYNC=off` opt-out. CI check + mesh-app tests green (one fix round: unterminated frontmatter → no version). Closes #3/#17. Shipped in **v0.3.0** (2026-12-12): skill 0.3.0 with sync docs, release binary checksum-verified and dogfooded (`mesh skill sync` updated the installed 0.2.0 global skill → 0.3.0). |
 
 **Wave 4 exit:** met — A–F merged with CI `check`+`test` green per crate; `task=all` green on
 main (48910216282); release binary tested; v0.2.0 published; skill updated last.

@@ -250,7 +250,7 @@ pub(super) async fn execute_spawn(
             origin_node: local.clone(),
         };
         match state.store.insert_local_message(&env).await {
-            Ok(()) => {
+            Ok(_) => {
                 if creator.node_id == local {
                     if let Err(e) = state.store.enqueue_delivery(&env.id, creator_id).await {
                         tracing::warn!(err=%e, "spawn: audit notification enqueue failed");

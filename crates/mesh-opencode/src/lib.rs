@@ -7,6 +7,7 @@
 //! local and its result is discarded after the POST.
 
 mod client;
+mod create;
 mod outcome;
 mod render;
 mod target;
@@ -15,6 +16,7 @@ mod target;
 mod tests;
 
 pub use client::DeliveryClient;
+pub use create::{CreateSessionRequest, CreatedSession, SessionLocation, SessionModelRef};
 pub use outcome::{is_terminal, Outcome};
 pub use render::render_envelope;
 pub use target::DeliveryTarget;

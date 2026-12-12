@@ -19,7 +19,7 @@ pub use agent::{AgentProfile, AgentStatus};
 pub use channel::Channel;
 pub use delivery::DeliveryState;
 pub use error::DomainError;
-pub use ids::{AgentId, ChannelId, MsgId, NodeId, OpId};
+pub use ids::{AgentId, ChannelId, MsgId, NodeId, OpId, SessionId};
 pub use message::{Envelope, MessageClass, Sender};
 pub use node::NodeProfile;
 pub use validation::{

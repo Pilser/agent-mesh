@@ -11,11 +11,11 @@ use crate::{render_envelope, DeliveryTarget, Outcome};
 /// username verbatim and never synthesizes one.
 const DEFAULT_USERNAME: &str = "opencode";
 /// The only host the client will ever dial (D-1 at the client boundary).
-const LOOPBACK_HOST: &str = "127.0.0.1";
+pub(crate) const LOOPBACK_HOST: &str = "127.0.0.1";
 
 /// A client for the local OpenCode V2 prompt endpoint.
 pub struct DeliveryClient {
-    http: Client,
+    pub(crate) http: Client,
 }
 
 /// The JSON body of `POST /api/session/{id}/prompt`.
@@ -160,7 +160,11 @@ impl DeliveryClient {
     }
 
     /// Attach Basic auth from `t` only when a non-blank password is set (C-4).
-    fn basic_auth_request(&self, request: RequestBuilder, t: &DeliveryTarget) -> RequestBuilder {
+    pub(crate) fn basic_auth_request(
+        &self,
+        request: RequestBuilder,
+        t: &DeliveryTarget,
+    ) -> RequestBuilder {
         if let Some(password) = t
             .password
             .as_deref()
@@ -221,4 +225,14 @@ pub(crate) fn endpoint_url(host: &str, port: u16, session_id: &str, suffix: &str
         }
     }
     Ok(url)
+}
+
+/// Build the session-collection URL for `POST /api/session` (session create).
+/// Same loopback guard as [`endpoint_url`]; there is no session path segment.
+pub(crate) fn session_create_url(host: &str, port: u16) -> Result<Url, String> {
+    if !is_loopback_host(host) {
+        return Err(format!("refusing non-loopback OpenCode host: {host}"));
+    }
+    Url::parse(&format!("http://{host}:{port}/api/session"))
+        .map_err(|err| format!("invalid OpenCode endpoint: {err}"))
 }

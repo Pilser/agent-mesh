@@ -224,6 +224,10 @@ pub async fn snapshot(state: Arc<AppState>) -> HttpResponse {
         Ok(v) => v,
         Err(_) => return respond::internal(),
     };
+    let nodes = match state.store.list_nodes().await {
+        Ok(v) => v,
+        Err(_) => return respond::internal(),
+    };
     respond::json_response(
         StatusCode::OK,
         &serde_json::json!({
@@ -231,6 +235,7 @@ pub async fn snapshot(state: Arc<AppState>) -> HttpResponse {
             "channels": channels,
             "subscriptions": subscriptions,
             "messages": messages,
+            "nodes": nodes,
         }),
     )
 }

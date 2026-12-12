@@ -105,4 +105,21 @@ CREATE INDEX IF NOT EXISTS idx_usernames_agent ON usernames(agent_id);
 CREATE INDEX IF NOT EXISTS idx_session_agent ON session_aliases(agent_id);
 "#;
 
-pub(crate) const SCHEMA_VERSION: i64 = 2;
+/// v3 (WP-M09): node profiles. Adds the `nodes` table mirroring the
+/// replicated `NodeProfile` plus `updated_by` / `deleted`, like `agents` /
+/// `channels`. Runs exactly once, when `user_version < 3`; pure
+/// `CREATE TABLE IF NOT EXISTS`, so replaying it is harmless.
+pub(crate) const MIGRATION_V3: &str = r#"
+CREATE TABLE IF NOT EXISTS nodes (
+  node_id     TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  description TEXT NOT NULL,
+  hostname    TEXT NOT NULL,
+  os_user     TEXT NOT NULL,
+  updated_at  TEXT NOT NULL,
+  updated_by  TEXT NOT NULL,
+  deleted     INTEGER NOT NULL DEFAULT 0
+);
+"#;
+
+pub(crate) const SCHEMA_VERSION: i64 = 3;

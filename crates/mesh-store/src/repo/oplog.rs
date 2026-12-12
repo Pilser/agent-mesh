@@ -39,12 +39,59 @@ UPDATE messages SET redacted = 1, body = NULL
 WHERE id = ?1 AND redacted = 0
 "#;
 
+/// Remote (LWW-guarded) upsert of one username row. `created_at` is set once
+/// on insert and left untouched on conflict. The LWW guard compares
+/// `updated_at` then `updated_by` (the author node id), mirroring the
+/// contract's deterministic tiebreak.
+const USERNAME_REMOTE_UPSERT: &str = r#"
+INSERT INTO usernames (username, agent_id, current, created_at, updated_at, updated_by)
+VALUES (?1, ?2, ?3, ?4, ?4, ?5)
+ON CONFLICT(username) DO UPDATE SET
+  agent_id = excluded.agent_id,
+  current = excluded.current,
+  updated_at = excluded.updated_at,
+  updated_by = excluded.updated_by
+WHERE usernames.updated_at < excluded.updated_at
+   OR (usernames.updated_at = excluded.updated_at AND usernames.updated_by < excluded.updated_by)
+"#;
+
+/// Remote (LWW-guarded) upsert of one session alias row.
+const SESSION_REMOTE_UPSERT: &str = r#"
+INSERT INTO session_aliases (session_id, agent_id, "primary", created_at, updated_at, updated_by)
+VALUES (?1, ?2, ?3, ?4, ?4, ?5)
+ON CONFLICT(session_id) DO UPDATE SET
+  agent_id = excluded.agent_id,
+  "primary" = excluded."primary",
+  updated_at = excluded.updated_at,
+  updated_by = excluded.updated_by
+WHERE session_aliases.updated_at < excluded.updated_at
+   OR (session_aliases.updated_at = excluded.updated_at AND session_aliases.updated_by < excluded.updated_by)
+"#;
+
 #[derive(Deserialize)]
 struct RemoteSub {
     agent_id: AgentId,
     channel_id: ChannelId,
     subscribed_at: DateTime<Utc>,
     deleted: bool,
+}
+
+/// Payload of a `"username"` op: one `usernames` row.
+#[derive(Deserialize)]
+struct RemoteUsername {
+    agent_id: AgentId,
+    username: String,
+    current: bool,
+    updated_at: DateTime<Utc>,
+}
+
+/// Payload of a `"session"` op: one `session_aliases` row.
+#[derive(Deserialize)]
+struct RemoteSession {
+    agent_id: AgentId,
+    session_id: String,
+    primary: bool,
+    updated_at: DateTime<Utc>,
 }
 
 impl MeshStore {
@@ -71,7 +118,17 @@ impl MeshStore {
         match op.entity.as_str() {
             "agent" => {
                 let p: AgentProfile = serde_json::from_value(op.payload.clone())?;
-                remote_apply(conn, AGENT_UPSERT, agent_params(&p, op.node_id.as_str()), op).await
+                let applied =
+                    remote_apply(conn, AGENT_UPSERT, agent_params(&p, op.node_id.as_str()), op)
+                        .await?;
+                // Mirror the profile's current handle / primary session into the
+                // alias tables so `agents.username` / `agents.session_id` stay
+                // consistent on peers (P-5 / P-6). Each mirror is LWW-guarded
+                // so a newer alias op still wins.
+                if applied {
+                    mirror_agent_aliases(conn, &p, op).await?;
+                }
+                Ok(applied)
             }
             "channel" => {
                 let c: Channel = serde_json::from_value(op.payload.clone())?;
@@ -97,6 +154,26 @@ impl MeshStore {
             "message" => {
                 let e: Envelope = serde_json::from_value(op.payload.clone())?;
                 remote_apply(conn, MESSAGE_INSERT, message_params(&e, op.node_id.as_str())?, op).await
+            }
+            "username" => {
+                let u: RemoteUsername = serde_json::from_value(op.payload.clone())?;
+                remote_apply(
+                    conn,
+                    USERNAME_REMOTE_UPSERT,
+                    username_params(&u, op.node_id.as_str()),
+                    op,
+                )
+                .await
+            }
+            "session" => {
+                let s: RemoteSession = serde_json::from_value(op.payload.clone())?;
+                remote_apply(
+                    conn,
+                    SESSION_REMOTE_UPSERT,
+                    session_params(&s, op.node_id.as_str()),
+                    op,
+                )
+                .await
             }
             "tombstone" => self.apply_remote_tombstone(conn, op).await,
             other => Err(StoreError::Unsupported(format!("entity {other}"))),
@@ -270,4 +347,78 @@ fn payload_ts(value: &serde_json::Value, key: &str) -> Result<DateTime<Utc>, Sto
     DateTime::parse_from_rfc3339(&raw)
         .map(|d| d.with_timezone(&Utc))
         .map_err(|e| StoreError::Decode(format!("bad tombstone {key}: {raw:?}: {e}")))
+}
+
+fn username_params(u: &RemoteUsername, node_id: &str) -> Vec<Value> {
+    vec![
+        convert::txt(&u.username),
+        convert::txt(u.agent_id.as_str()),
+        convert::boolean(u.current),
+        convert::ts(u.updated_at),
+        convert::txt(node_id),
+    ]
+}
+
+fn session_params(s: &RemoteSession, node_id: &str) -> Vec<Value> {
+    vec![
+        convert::txt(&s.session_id),
+        convert::txt(s.agent_id.as_str()),
+        convert::boolean(s.primary),
+        convert::ts(s.updated_at),
+        convert::txt(node_id),
+    ]
+}
+
+/// Mirror a replicated profile's current handle and primary session into the
+/// alias rows, each LWW-guarded so a newer alias op is never overwritten
+/// (S-3). Runs under the already-held guard, so it must not re-lock.
+async fn mirror_agent_aliases(
+    conn: &tokio::sync::MutexGuard<'_, Connection>,
+    p: &AgentProfile,
+    op: &OpRow,
+) -> Result<(), StoreError> {
+    conn.execute(
+        USERNAME_REMOTE_UPSERT,
+        Params::Positional(vec![
+            convert::txt(&p.username),
+            convert::txt(p.agent_id.as_str()),
+            convert::boolean(true),
+            convert::ts(p.updated_at),
+            convert::txt(op.node_id.as_str()),
+        ]),
+    )
+    .await
+    .map_err(StoreError::db)?;
+    conn.execute(
+        SESSION_REMOTE_UPSERT,
+        Params::Positional(vec![
+            convert::txt(&p.session_id),
+            convert::txt(p.agent_id.as_str()),
+            convert::boolean(true),
+            convert::ts(p.updated_at),
+            convert::txt(op.node_id.as_str()),
+        ]),
+    )
+    .await
+    .map_err(StoreError::db)?;
+    Ok(())
+}
+
+/// Append one or more local op rows under an already-held guard. Callers
+/// must pass only ops that actually changed rows (S-3). Each op is freshly
+/// minted by this node via `MeshStore::local_op`.
+pub(crate) async fn append_ops(
+    store: &MeshStore,
+    conn: &tokio::sync::MutexGuard<'_, Connection>,
+    ops: Vec<(String, String, serde_json::Value, DateTime<Utc>)>,
+) -> Result<(), StoreError> {
+    for (entity, entity_id, payload, updated_at) in ops {
+        conn.execute(
+            OPLOG_INSERT,
+            Params::Positional(store.local_op(&entity, &entity_id, "upsert", payload, updated_at)),
+        )
+        .await
+        .map_err(StoreError::db)?;
+    }
+    Ok(())
 }

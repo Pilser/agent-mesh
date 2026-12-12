@@ -1,7 +1,7 @@
 //! WP-M02 — agent repo. LWW upsert + op append.
 
 use mesh_domain::{AgentId, AgentProfile};
-use turso::params::Params;
+use turso::{params::Params, Connection};
 
 use crate::open::{apply_lww, MeshStore};
 use crate::{convert, StoreError};
@@ -57,6 +57,26 @@ pub(crate) fn agent_params(p: &AgentProfile, node_id: &str) -> Vec<turso::Value>
         convert::txt(node_id),
         convert::txt(&p.username),
     ]
+}
+
+/// Read an agent row under an already-held guard. Identical to
+/// `MeshStore::get_agent` but takes the guard instead of acquiring it, so it
+/// is safe to call while a store lock is already held (no deadlock).
+pub(crate) async fn agent_under_guard(
+    conn: &tokio::sync::MutexGuard<'_, Connection>,
+    id: &AgentId,
+) -> Result<Option<AgentProfile>, StoreError> {
+    let mut rows = conn
+        .query(
+            &format!("{AGENT_SELECT} WHERE agent_id = ?1"),
+            Params::Positional(vec![convert::txt(id.as_str())]),
+        )
+        .await
+        .map_err(StoreError::db)?;
+    match rows.next().await.map_err(StoreError::db)? {
+        Some(row) => Ok(Some(convert::agent(&row)?)),
+        None => Ok(None),
+    }
 }
 
 impl MeshStore {

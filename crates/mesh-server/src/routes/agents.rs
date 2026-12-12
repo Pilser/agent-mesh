@@ -152,14 +152,54 @@ pub async fn identity(state: Arc<AppState>, req: Request<Incoming>) -> HttpRespo
         Err(_) => return respond::internal(),
     };
 
+    // WP-M09 (N-4): additive hosting-node fields; "" when the node profile is
+    // not (yet) known. `node_id` always comes from the agent itself.
+    let node_profile = state
+        .store
+        .get_node(&agent.node_id)
+        .await
+        .ok()
+        .flatten();
+    let (node_name, hostname) = match &node_profile {
+        Some(p) => (p.name.clone(), p.hostname.clone()),
+        None => (String::new(), String::new()),
+    };
     respond::json_response(
         StatusCode::OK,
         &serde_json::json!({
             "agent_id": agent.agent_id.as_str(),
             "username": agent.username,
-            "agent_key": agent.agent_key
+            "agent_key": agent.agent_key,
+            "node_id": agent.node_id.as_str(),
+            "node_name": node_name,
+            "hostname": hostname
         }),
     )
+}
+
+/// WP-M09 (N-4): serialize agent profiles with additive `node_name` /
+/// `node_hostname` enrichment resolved from the node directory ("" fallback
+/// for unknown nodes). All original fields are preserved verbatim.
+async fn enriched_agent_values(state: &AppState, agents: &[AgentProfile]) -> Vec<serde_json::Value> {
+    let profiles = crate::routes::nodes::node_map(state).await;
+    agents
+        .iter()
+        .map(|a| {
+            let mut v = serde_json::to_value(a).unwrap_or(serde_json::Value::Null);
+            let prof = profiles.get(a.node_id.as_str());
+            if let serde_json::Value::Object(map) = &mut v {
+                map.insert(
+                    "node_name".to_owned(),
+                    serde_json::json!(prof.map(|p| p.name.clone()).unwrap_or_default()),
+                );
+                map.insert(
+                    "node_hostname".to_owned(),
+                    serde_json::json!(prof.map(|p| p.hostname.clone()).unwrap_or_default()),
+                );
+            }
+            v
+        })
+        .collect()
 }
 
 /// `GET /api/resolve/<handle>` — resolve an agent_id / username / session to an
@@ -196,7 +236,8 @@ pub async fn list(state: Arc<AppState>, query: &HashMap<String, String>) -> Http
                             out.push(a);
                         }
                     }
-                    respond::json_response(StatusCode::OK, &out)
+                    let enriched = enriched_agent_values(state.as_ref(), &out).await;
+                    respond::json_response(StatusCode::OK, &enriched)
                 }
                 Err(_) => respond::internal(),
             },
@@ -205,7 +246,10 @@ pub async fn list(state: Arc<AppState>, query: &HashMap<String, String>) -> Http
         }
     } else {
         match state.store.list_agents().await {
-            Ok(v) => respond::json_response(StatusCode::OK, &v),
+            Ok(v) => {
+                let enriched = enriched_agent_values(state.as_ref(), &v).await;
+                respond::json_response(StatusCode::OK, &enriched)
+            }
             Err(_) => respond::internal(),
         }
     }

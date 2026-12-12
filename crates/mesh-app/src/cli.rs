@@ -68,6 +68,43 @@ pub async fn status(client: &ApiClient) -> Result<(), CliError> {
     print_json(&json!({ "health": h, "sync": s }))
 }
 
+/// WP-M09: print the local node's profile (`GET /api/node`).
+pub async fn node(client: &ApiClient) -> Result<(), CliError> {
+    let v = client.get("/api/node").await?;
+    print_json(&v)
+}
+
+/// WP-M09: list all known node profiles (`GET /api/nodes`).
+pub async fn nodes(client: &ApiClient) -> Result<(), CliError> {
+    let v = client.get("/api/nodes").await?;
+    print_json(&v)
+}
+
+/// WP-M09: update the local node's profile (`POST /api/node`). Any subset of
+/// fields may be given; absent fields are omitted so the server leaves them
+/// unchanged (empty string is allowed and sent verbatim). `from_session`
+/// proves a local-agent caller; otherwise the header caller (or operator)
+/// applies (N-3).
+pub async fn node_update(
+    client: &ApiClient,
+    name: Option<&str>,
+    description: Option<&str>,
+    from_session: Option<&str>,
+) -> Result<(), CliError> {
+    let mut body = json!({});
+    if let Some(n) = name {
+        body["name"] = json!(n);
+    }
+    if let Some(d) = description {
+        body["description"] = json!(d);
+    }
+    if let Some(s) = from_session {
+        body["from_session"] = json!(s);
+    }
+    let v = client.post("/api/node", body).await?;
+    print_json(&v)
+}
+
 pub async fn agents(client: &ApiClient, channel: Option<&str>) -> Result<(), CliError> {
     let path = match channel {
         Some(c) => format!("/api/agents?channel={c}"),

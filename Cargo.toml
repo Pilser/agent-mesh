@@ -52,6 +52,9 @@ clap = { version = "4", features = ["derive", "env"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 dotenvy = "0.15"
+# WP-M09: best-effort host detection for the local node profile (mesh-app only).
+hostname = "0.4"
+whoami = "1.5"
 
 # Transitive pin carried over from engram-harness: `zstd 0.13.5` hard-requires a
 # `zstd-safe` that fails to build against current `zstd-sys`. `0.13.3` resolves to

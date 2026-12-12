@@ -16,11 +16,30 @@ use crate::state::{AppState, VERSION};
 pub async fn health(state: Arc<AppState>, _query: &HashMap<String, String>) -> HttpResponse {
     let peers = state.syncer.list_peers().await.len();
     let uptime = state.started_at.elapsed().as_secs();
+    // WP-M09 (N-4): local profile fields; empty strings when no profile yet.
+    // node_name falls back to the short node id when the name is blank (N-2).
+    let local = state.store.node_id();
+    let profile = state.store.get_node(&local).await.ok().flatten();
+    let (node_name, hostname, os_user) = match &profile {
+        Some(p) => (
+            crate::routes::nodes::display_name(&p.name, local.as_str()),
+            p.hostname.clone(),
+            p.os_user.clone(),
+        ),
+        None => (
+            crate::routes::nodes::display_name("", local.as_str()),
+            String::new(),
+            String::new(),
+        ),
+    };
     respond::json_response(
         StatusCode::OK,
         &serde_json::json!({
             "status": "ok",
             "node_id": state.store.node_id(),
+            "node_name": node_name,
+            "hostname": hostname,
+            "os_user": os_user,
             "version": VERSION,
             "peers": peers,
             "uptime_s": uptime,
@@ -29,16 +48,23 @@ pub async fn health(state: Arc<AppState>, _query: &HashMap<String, String>) -> H
 }
 
 pub async fn list(state: Arc<AppState>) -> HttpResponse {
+    // WP-M09 (N-4): additive profile enrichment; "" fallbacks for unknown nodes.
+    let profiles = crate::routes::nodes::node_map(state.as_ref()).await;
     let peers: Vec<_> = state
         .syncer
         .list_peers()
         .await
         .into_iter()
         .map(|(p, s)| {
+            let prof = profiles.get(p.node_id.as_str());
             serde_json::json!({
                 "node_id": p.node_id,
                 "addr": p.addr,
                 "enabled": p.enabled,
+                "node_name": prof.map(|x| x.name.clone()).unwrap_or_default(),
+                "hostname": prof.map(|x| x.hostname.clone()).unwrap_or_default(),
+                "os_user": prof.map(|x| x.os_user.clone()).unwrap_or_default(),
+                "description": prof.map(|x| x.description.clone()).unwrap_or_default(),
                 "watermark": s.watermark.map(|w| w.as_str().to_owned()),
                 "backoff_ms": s.backoff_ms,
                 "last_error": s.last_error,

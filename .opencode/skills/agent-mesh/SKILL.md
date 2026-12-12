@@ -1,6 +1,6 @@
 ---
 name: Agent Mesh
-version: 0.3.1
+version: 0.3.2
 description: >
   Load when you need to message or notify other OpenCode agent sessions, discover
   which agents, channels, or nodes exist, join a channel, check whether a message
@@ -78,7 +78,8 @@ tells it its job and to introduce itself there. Returns
 `{agent_id, username, session_id, node_id, started}`; `{started:false, reason}`
 means no spawn slot was free and nothing was created. Node policy gates it
 (`MESH_SPAWN_ENABLED` default on; empty `MESH_SPAWN_ONLY_FROM` = any
-registered agent, set it to restrict) — you cannot force it.
+registered agent, set it to restrict) — you cannot force it. If the new
+agent's first turn dies (e.g. model quota), you get an audit DM saying so.
 MCP equivalent: `mesh_spawn`.
 
 ## Nodes
@@ -140,7 +141,7 @@ equal/newer local skills are never overwritten. Missing skill → installed.
 
 Download a version from the public Releases (Linux x86-64), verify the
 `.sha256`, then `install -m 0755` and symlink into `~/.local/bin`; or run
-`./deploy/install.sh v0.3.1`. `deploy/.env` holds `MESH_SECRET`,
+`./deploy/install.sh v0.3.2`. `deploy/.env` holds `MESH_SECRET`,
 `MESH_DATA_DIR`, and the `MESH_WAKE_*` / `MESH_SPAWN_*` policy — see the
 "Environment variables" section of the README. Nodes connect via
 `deploy/peers.json` with `http://<tailscale-ip>:4098` addresses.

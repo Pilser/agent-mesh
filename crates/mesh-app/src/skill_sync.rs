@@ -9,6 +9,12 @@ use std::time::Duration;
 
 use clap::Subcommand;
 
+mod worktree;
+
+pub use worktree::{is_inside_worktree, resolve_destination, worktree_root};
+#[cfg(test)]
+use worktree::is_inside_worktree_with;
+
 /// Dotted-numeric version (`0.2.0`). Missing segments compare as 0, so
 /// `0.2 == 0.2.0`; segments compare numerically (`0.10.0 > 0.2.0`).
 #[derive(Debug, Clone)]
@@ -119,6 +125,9 @@ pub enum Action {
     Install,
     Update,
     Keep,
+    /// Resolved destination is inside a git worktree; never written to
+    /// (a symlinked global skill pointing into a checkout must not dirty it).
+    SkipWorktree,
 }
 
 /// SK-1 (pure): install iff absent, update iff remote is strictly newer.
@@ -205,13 +214,17 @@ pub fn candidate_paths() -> Vec<PathBuf> {
 
 /// Write `content` atomically: temp sibling in the same dir, then rename over
 /// the destination (SK-2: no partial files). A symlink at `path` is followed
-/// to its target so the link itself is preserved (SK-3). Mode 0644 on unix.
+/// to its target so the link itself is preserved (SK-3). Refuses when the
+/// resolved destination is inside a git worktree. Mode 0644 on unix.
 pub fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
-    let dest: PathBuf = if path.is_symlink() {
-        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-    } else {
-        path.to_path_buf()
-    };
+    let dest = resolve_destination(path);
+    if let Some(root) = worktree_root(&dest) {
+        return Err(format!(
+            "refusing to write {}: inside git worktree {} (left untouched)",
+            dest.display(),
+            root.display()
+        ));
+    }
     let parent = dest.parent().ok_or_else(|| {
         format!("skill path has no parent directory: {}", dest.display())
     })?;
@@ -269,16 +282,31 @@ pub fn render_lines(report: &SyncReport) -> Vec<String> {
         .entries
         .iter()
         .map(|e| {
-            let action = match e.action {
-                Action::Install => "install",
-                Action::Update => "update",
-                Action::Keep => "keep",
-            };
             let from = match &e.from {
                 Some(v) => v.to_string(),
                 None => "absent".to_string(),
             };
-            format!("{}: {action} (installed {from}, remote {})", e.path.display(), e.to)
+            let suffix = format!("installed {from}, remote {}", e.to);
+            match e.action {
+                Action::Install => format!("{}: install ({suffix})", e.path.display()),
+                Action::Update => format!("{}: update ({suffix})", e.path.display()),
+                Action::Keep => format!("{}: keep ({suffix})", e.path.display()),
+                Action::SkipWorktree => {
+                    let resolved = resolve_destination(&e.path);
+                    match worktree_root(&resolved) {
+                        Some(root) => format!(
+                            "{}: skip-worktree (inside git worktree {}; resolved {}; {suffix})",
+                            e.path.display(),
+                            root.display(),
+                            resolved.display()
+                        ),
+                        None => format!(
+                            "{}: skip-worktree (inside a git worktree; {suffix})",
+                            e.path.display()
+                        ),
+                    }
+                }
+            }
         })
         .collect()
 }
@@ -304,6 +332,10 @@ fn run_inner(
         error: None,
     };
     for path in paths {
+        // Worktree guard first (before decide/write): a candidate (or a
+        // symlink target) inside a git checkout is never written to, in
+        // write and check mode alike (`--check` reports would-skip).
+        let in_worktree = is_inside_worktree(&resolve_destination(path));
         let present = path.exists();
         let installed = if present {
             installed_version(path)
@@ -311,7 +343,9 @@ fn run_inner(
             None
         };
         // Present but unparseable (corrupt/locally edited): leave untouched.
-        let action = if present && installed.is_none() {
+        let action = if in_worktree {
+            Action::SkipWorktree
+        } else if present && installed.is_none() {
             Action::Keep
         } else {
             decide(installed.clone(), &remote)
@@ -396,7 +430,7 @@ pub fn spawn_boot_sync() {
 #[derive(Subcommand, Debug)]
 pub enum SkillCmd {
     /// Fetch the global agent-mesh skill from GitHub and update it if newer.
-    #[command(long_about = "Fetch the global agent-mesh skill (SKILL.md) from GitHub and update\nthe machine's global copies when the remote frontmatter version is\nstrictly newer (SK-1). Also runs automatically, detached and\nlog-only, at `mesh serve` boot unless MESH_SKILL_SYNC=off.\nVersion source is the remote file's own frontmatter `version:`;\nno binary-embedded version is compared. Targets: the OpenCode\nglobal skill dir ($XDG_CONFIG_HOME/opencode/skills/agent-mesh or\n~/.config/opencode/skills/agent-mesh), plus ~/.claude/skills/… and\n~/.agents/skills/… only where that skill already exists (SK-3).\nBinary-local: no --api/--token needed (like `mesh init`). A\npresent-but-unparseable local version is left untouched.\n--check prints installed vs remote per path and writes nothing.\nPrints one report line per path: <path>: install|update|keep\n(installed <version|absent>, remote <version>).\nFetch/parse failure exits non-zero and writes nothing (SK-2).\n\nExamples:\n  mesh skill sync\n  mesh skill sync --check")]
+    #[command(long_about = "Fetch the global agent-mesh skill (SKILL.md) from GitHub and update\nthe machine's global copies when the remote frontmatter version is\nstrictly newer (SK-1). Also runs automatically, detached and\nlog-only, at `mesh serve` boot unless MESH_SKILL_SYNC=off.\nVersion source is the remote file's own frontmatter `version:`;\nno binary-embedded version is compared. Targets: the OpenCode\nglobal skill dir ($XDG_CONFIG_HOME/opencode/skills/agent-mesh or\n~/.config/opencode/skills/agent-mesh), plus ~/.claude/skills/… and\n~/.agents/skills/… only where that skill already exists (SK-3).\nBinary-local: no --api/--token needed (like `mesh init`). A\npresent-but-unparseable local version is left untouched.\n--check prints installed vs remote per path and writes nothing.\nPrints one report line per path: <path>: install|update|keep|skip-worktree\n(installed <version|absent>, remote <version>). A candidate whose\nresolved (symlink-followed) path is inside a git worktree is reported\nskip-worktree and never written, so sync cannot dirty a checkout.\nFetch/parse failure exits non-zero and writes nothing (SK-2).\n\nExamples:\n  mesh skill sync\n  mesh skill sync --check")]
     Sync {
         /// Report installed vs remote versions without writing.
         #[arg(long, help = "Print installed vs remote per path; write nothing.")]

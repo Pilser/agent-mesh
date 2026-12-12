@@ -173,7 +173,17 @@ impl MeshStore {
             }
             "message" => {
                 let e: Envelope = serde_json::from_value(op.payload.clone())?;
-                remote_apply(conn, MESSAGE_INSERT, message_params(&e, op.node_id.as_str())?, op).await
+                let applied =
+                    remote_apply(conn, MESSAGE_INSERT, message_params(&e, op.node_id.as_str())?, op)
+                        .await?;
+                // invariant: D-1/D-2 — derive this node's delivery intents
+                // (delivery contract §5 step 5). Only on a fresh apply:
+                // replay/LWW-loss derives nothing, and the enqueue itself is
+                // idempotent on (message_id, agent_id).
+                if applied {
+                    crate::repo::derive::derive_remote_deliveries(self, conn, &e).await?;
+                }
+                Ok(applied)
             }
             "username" => {
                 let u: RemoteUsername = serde_json::from_value(op.payload.clone())?;

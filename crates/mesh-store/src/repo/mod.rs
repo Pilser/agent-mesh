@@ -3,6 +3,7 @@
 pub mod agents;
 pub mod channels;
 pub mod deliveries;
+pub mod derive;
 pub mod identity;
 pub mod identity_mut;
 pub mod messages;

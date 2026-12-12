@@ -463,3 +463,25 @@ async fn is_idle_parses_busy_idle() {
     assert_eq!(client.is_idle(&target(port)).await, None);
     capture(&rx);
 }
+
+#[tokio::test]
+async fn session_outcome_parses_data_outcome_and_none_on_404() {
+    let client = DeliveryClient::new();
+
+    let (port, rx) = spawn_fake_json(200, r#"{"data":{"outcome":"failed"}}"#);
+    assert_eq!(
+        client.session_outcome(&target(port)).await,
+        Some("failed".to_owned())
+    );
+    let captured = capture(&rx);
+    assert_eq!(captured.request_line, "GET /api/session/sess_1 HTTP/1.1");
+
+    let (port, rx) = spawn_fake_json(404, r#"{"error":"not found"}"#);
+    assert_eq!(client.session_outcome(&target(port)).await, None);
+    capture(&rx);
+
+    // Missing/empty outcome is None ("not finished yet"), never a failure.
+    let (port, rx) = spawn_fake_json(200, r#"{"data":{}}"#);
+    assert_eq!(client.session_outcome(&target(port)).await, None);
+    capture(&rx);
+}

@@ -1,7 +1,15 @@
 //! Spawn execution on the target node (WP-M10): session create, registration,
 //! birth-channel subscription, bootstrap prompt, audit DM (SP-1..SP-4).
+//!
+//! Bootstrap visibility: after `start_prompt` reports `Started`, a detached
+//! watcher polls the session outcome for up to 10 minutes and sends the
+//! creator an audit notification if the first turn ends `failed` or
+//! `interrupted` (the headless run's own output is discarded, so without
+//! this a dead first turn — e.g. a provider 429 — is silent). The spawn
+//! response is unchanged; the watcher is async best-effort.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use hyper::StatusCode;
@@ -217,6 +225,23 @@ pub(super) async fn execute_spawn(
         state.wake.start_prompt(&profile, &prompt),
         WakeDecision::Started
     );
+    // Bootstrap watcher (see module docs): only when the run started and
+    // there is an agent creator to notify (the operator has none).
+    if started && creator.agent_id.is_some() {
+        spawn_bootstrap_watcher(
+            Arc::clone(state),
+            target.clone(),
+            creator.clone(),
+            Sender {
+                agent_id: profile.agent_id.clone(),
+                agent_key: profile.agent_key.clone(),
+                node_id: profile.node_id.clone(),
+            },
+            profile.username.clone(),
+            session_id.clone(),
+            body.channel.clone(),
+        );
+    }
 
     // Audit DM to the creator (skipped for the operator, who has no agent).
     // Best-effort: the spawn itself already succeeded, so an audit insert
@@ -276,6 +301,138 @@ pub(super) async fn execute_spawn(
     )
 }
 
+/// How often the bootstrap watcher polls the session outcome.
+const BOOTSTRAP_POLL_INTERVAL: Duration = Duration::from_secs(5);
+/// How long the bootstrap watcher keeps polling before giving up silently.
+const BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Pure decision for one bootstrap poll. Only exact `"succeeded"` is `Done`;
+/// `"failed"`/`"interrupted"` are `Failed`; anything else — `None`, an
+/// unknown value, an empty string — is `Pending` (the turn may not have
+/// finished, or the outcome is not one we act on).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BootstrapVerdict {
+    Pending,
+    Done,
+    Failed(String),
+}
+
+fn bootstrap_verdict(outcome: Option<&str>) -> BootstrapVerdict {
+    match outcome {
+        Some("succeeded") => BootstrapVerdict::Done,
+        Some(failed @ ("failed" | "interrupted")) => BootstrapVerdict::Failed(failed.to_owned()),
+        _ => BootstrapVerdict::Pending,
+    }
+}
+
+/// Detached watcher for a started bootstrap run: poll `session_outcome`
+/// every 5s up to 10 minutes. `succeeded` ends silently (info log);
+/// `failed`/`interrupted` sends the creator an audit notification; timeout
+/// ends silently (debug log). Best-effort throughout: never panics, never
+/// affects the spawn response. Skipped entirely for an operator creator
+/// (`creator.agent_id` is `None`) — the caller checks, and this re-checks.
+fn spawn_bootstrap_watcher(
+    state: Arc<AppState>,
+    target: DeliveryTarget,
+    creator: CreatorRef,
+    spawned: Sender,
+    username: String,
+    session_id: String,
+    channel: Option<String>,
+) {
+    let Some(creator_id) = creator.agent_id.clone() else {
+        return;
+    };
+    tokio::spawn(async move {
+        let deadline = Instant::now() + BOOTSTRAP_TIMEOUT;
+        loop {
+            tokio::time::sleep(BOOTSTRAP_POLL_INTERVAL).await;
+            let outcome = state.client.session_outcome(&target).await;
+            match bootstrap_verdict(outcome.as_deref()) {
+                BootstrapVerdict::Done => {
+                    tracing::info!(session=%session_id, "spawn bootstrap: first turn succeeded");
+                    break;
+                }
+                BootstrapVerdict::Failed(o) => {
+                    notify_bootstrap_failure(
+                        &state,
+                        &creator_id,
+                        creator.node_id.clone(),
+                        &spawned,
+                        &username,
+                        &session_id,
+                        &channel,
+                        &o,
+                    )
+                    .await;
+                    break;
+                }
+                BootstrapVerdict::Pending => {
+                    if Instant::now() >= deadline {
+                        tracing::debug!(session=%session_id, "spawn bootstrap: watcher timed out without a terminal outcome");
+                        break;
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// The creator notification for a failed/interrupted bootstrap turn:
+/// a silent `Notification` from the spawned agent, inserted locally and
+/// enqueued for delivery only when the creator is on this node (mirrors the
+/// spawn audit DM). Best-effort: logged, never propagated.
+#[allow(clippy::too_many_arguments)]
+async fn notify_bootstrap_failure(
+    state: &Arc<AppState>,
+    creator_id: &mesh_domain::AgentId,
+    creator_node: mesh_domain::NodeId,
+    spawned: &Sender,
+    username: &str,
+    session_id: &str,
+    channel: &Option<String>,
+    outcome: &str,
+) {
+    let local = state.store.node_id();
+    let env = Envelope {
+        id: MsgId::mint(),
+        class: MessageClass::Notification,
+        channel: None,
+        recipient: Some(creator_id.clone()),
+        sender: spawned.clone(),
+        body: format!(
+            "bootstrap for @{username} ({session_id}) ended with outcome '{outcome}' — \
+             the agent was created and registered but its first turn did not complete \
+             (check model/quota/provider on that node). Spawn audit only; the agent \
+             remains available for wake/send once its model works."
+        ),
+        payload: Some(serde_json::json!({
+            "event": "spawn_bootstrap_outcome",
+            "outcome": outcome,
+            "agent_id": spawned.agent_id.as_str(),
+            "session_id": session_id,
+            "channel": channel,
+        })),
+        silent: true,
+        created_at: Utc::now(),
+        origin_node: local.clone(),
+    };
+    match state.store.insert_local_message(&env).await {
+        Ok(_) => {
+            if creator_node == local {
+                if let Err(e) = state.store.enqueue_delivery(&env.id, creator_id).await {
+                    tracing::warn!(err=%e, session=%session_id, "spawn bootstrap: outcome notification enqueue failed");
+                }
+            }
+            state.syncer.notify_local_write();
+            let _ = state.broadcast.send(env);
+        }
+        Err(e) => {
+            tracing::warn!(err=%e, session=%session_id, "spawn bootstrap: outcome notification insert failed")
+        }
+    }
+}
+
 /// SP-4 cleanup: delete the just-created session, best-effort and logged.
 async fn cleanup_session(state: &Arc<AppState>, target: &DeliveryTarget) {
     match state.client.delete_session(target).await {
@@ -283,5 +440,27 @@ async fn cleanup_session(state: &Arc<AppState>, target: &DeliveryTarget) {
         failed @ Outcome::Failed { .. } => {
             tracing::warn!(outcome=?failed, session=%target.session_id, "spawn cleanup: session delete failed");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bootstrap_verdict, BootstrapVerdict};
+
+    #[test]
+    fn bootstrap_verdict_mapping() {
+        assert_eq!(bootstrap_verdict(Some("succeeded")), BootstrapVerdict::Done);
+        assert_eq!(
+            bootstrap_verdict(Some("failed")),
+            BootstrapVerdict::Failed("failed".to_owned())
+        );
+        assert_eq!(
+            bootstrap_verdict(Some("interrupted")),
+            BootstrapVerdict::Failed("interrupted".to_owned())
+        );
+        assert_eq!(bootstrap_verdict(None), BootstrapVerdict::Pending);
+        // Unknown/empty is Pending: only the exact strings above act.
+        assert_eq!(bootstrap_verdict(Some("running")), BootstrapVerdict::Pending);
+        assert_eq!(bootstrap_verdict(Some("")), BootstrapVerdict::Pending);
     }
 }

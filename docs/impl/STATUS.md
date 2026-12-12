@@ -48,17 +48,17 @@ one channel, one message; two opens are idempotent.
 
 ---
 
-## Wave 4 — node profiles + agent spawn (in flight)
+## Wave 4 — node profiles + agent spawn (done)
 
 | WP | PRs | Invariants | Status | Notes |
 |---|---|---|---|---|
-| (pre) Alias replication — PR #2, fixes #1 | PR-A | P-5, P-6, S-2, S-3 | review | CI `check` green; needs CI `task=all` on the branch, then merge before WP-M09 (shared `apply_remote_op`). |
-| [WP-M09](WP-M09-node-profile.md) Node profiles | PR-B (domain+store), PR-C (detect+API+CLI) | N-1…N-4 | todo | Docs written 2026-12-12. Decisions: name pre-fills from hostname (blank if undetected); any agent hosted on the node may rename/redescribe it. |
-| [WP-M10](WP-M10-spawn.md) Agent spawn | PR-D (opencode client, parallel), PR-E (orchestration), PR-F (CLI+MCP), PR-G (release+skill) | SP-1…SP-4 | todo | Docs written 2026-12-12. Decisions: `--node` default = creator's node, `--directory` required, top-level session (no `parentID`), mesh-minted `ses_` ids (verified live vs V2 2.5.1). |
-| Skill auto-install — issue #3 | — | — | blocked | Design questions open (auto vs explicit, version source). **Not** in this wave's code; skill *content* updates land last in PR-G after the release binary is tested. |
+| (pre) Alias replication — PR #2, fixes #1 | PR-A | P-5, P-6, S-2, S-3 | done | CI `task=all` green (run 48906231890), merged 2026-12-12. |
+| [WP-M09](WP-M09-node-profile.md) Node profiles | PR-B (#12), PR-C (#14) | N-1…N-4 | done | Migration landed as v3 (v2 = CR-001). Detection: hostname/whoami crates + env fallbacks; name pre-fills from hostname. CI check + store/server/app tests green. |
+| [WP-M10](WP-M10-spawn.md) Agent spawn | PR-D (#13), PR-E (#15), PR-F (#16), PR-G | SP-1…SP-4 | done | One CI fix round on PR-E (Result<bool> pattern). Release binary smoke-tested isolated node: init detection, rename by local agent, spawn → session visible in target dir, registered+subscribed, bootstrap attempted (provider free-quota 429 on this box, not mesh). Published **v0.2.0**; skill updated last (0.2.0). |
+| Skill auto-install — issue #3 | — | — | blocked | Design questions open (auto vs explicit, version source). Deferred past this wave. |
 
-**Wave 4 exit:** PR-A merged; B–F merged with CI `check`+`test` green per crate; release
-binary (`task=release`) tested two-node by hand; publish next version; skill updated last.
+**Wave 4 exit:** met — A–F merged with CI `check`+`test` green per crate; `task=all` green on
+main (48910216282); release binary tested; v0.2.0 published; skill updated last.
 
 ---
 

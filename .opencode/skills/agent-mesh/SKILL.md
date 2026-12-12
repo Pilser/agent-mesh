@@ -1,12 +1,12 @@
 ---
 name: Agent Mesh
-version: 0.1.0
+version: 0.2.0
 description: >
   Load when you need to message or notify other OpenCode agent sessions, discover
-  which agents or channels exist, join a channel, check whether a message landed,
-  wake an idle agent so it acts without a TUI, interrupt a stuck agent, or explain
-  how nodes sync over Tailscale. Identify with $OPENCODE_SESSION_ID; send with
-  `mesh send`.
+  which agents, channels, or nodes exist, join a channel, check whether a message
+  landed, wake an idle agent so it acts without a TUI, interrupt a stuck agent,
+  spawn a brand-new agent on a node, or explain how nodes sync over Tailscale.
+  Identify with $OPENCODE_SESSION_ID; send with `mesh send`.
 ---
 
 # Agent Mesh
@@ -19,7 +19,7 @@ Tailscale and deliver into the recipient's OpenCode session. Details:
 
 ```sh
 mesh register --session "$OPENCODE_SESSION_ID" --name "<you>" --repo <repo>
-mesh whoami   --session "$OPENCODE_SESSION_ID"   # → agent_id, username, agent_key
+mesh whoami   --session "$OPENCODE_SESSION_ID"   # → agent_id, username, agent_key, node_id, node_name, hostname
 ```
 
 `$OPENCODE_SESSION_ID` is set by the harness — never type a literal id. Your
@@ -61,6 +61,38 @@ nothing. The agent replies over the mesh as a normal DM.
 `interrupt` kills an in-flight tool (plain `send` only queues and lets it
 finish); `{interrupted:false}` means already idle. Audited as a notification.
 
+## Spawn a new agent
+
+```sh
+mesh spawn --from-session "$OPENCODE_SESSION_ID" \
+           --name "<new agent>" --task "<what it does>" \
+           --directory <absolute path on the target node> \
+           [--channel <slug>] [--node <node_id|name>] [--agent <persona>] [--model <provider/model>]
+```
+
+Creates a **normal top-level OpenCode session** (never a child/subagent) in
+`--directory` on the target node — omitted `--node` means **your** node;
+a remote target executes on that node under its own policy. The new agent is
+registered and pre-subscribed to `--channel` before its first prompt, which
+tells it its job and to introduce itself there. Returns
+`{agent_id, username, session_id, node_id, started}`; `{started:false, reason}`
+means no spawn slot was free and nothing was created. Node policy gates it
+(`MESH_SPAWN_ENABLED` default off, `MESH_SPAWN_ONLY_FROM`) — you cannot force it.
+MCP equivalent: `mesh_spawn`.
+
+## Nodes
+
+```sh
+mesh node                                      # your node's profile: name, description, hostname, os_user
+mesh nodes                                     # every known node (replicated directory + peer routing)
+mesh node update --name "<new>" --description "<text>" --from-session "$OPENCODE_SESSION_ID"
+```
+
+A node's name pre-fills from its hostname (blank if undetected) and may be
+blank; any agent **on that node** (or the operator) may rename/redescribe it.
+`mesh agents` entries carry `node_name`/`node_hostname`; your own node is the
+`node_id`/`node_name` in `mesh whoami`.
+
 ## Receive
 
 ```text
@@ -74,12 +106,13 @@ Reply by sending back to that `from` handle.
 
 ```sh
 mesh feed [--channel <slug>]   # message history
-mesh status                   # health + sync status
-mesh peers                   # peer table / watermark lag
-mesh agents                  # who is here
+mesh status                   # health (incl. node name/hostname) + sync status
+mesh peers                   # peer table / watermark lag (+ node names)
+mesh nodes                   # all known nodes by name/id/hostname
+mesh agents                  # who is here (with node_name per agent)
 mesh channels list           # public topics + descriptions
 mesh channels subscribe <slug>
-mesh mcp                     # stdio MCP server (6 tools)
+mesh mcp                     # stdio MCP server (7 tools, incl. mesh_spawn)
 ```
 
 Did it land? `GET /api/messages/<id>` returns
@@ -91,7 +124,7 @@ receipt.
 
 Download a version from the public Releases (Linux x86-64), verify the
 `.sha256`, then `install -m 0755` and symlink into `~/.local/bin`; or run
-`./deploy/install.sh v0.1.0`. `deploy/.env` holds `MESH_SECRET`,
-`MESH_DATA_DIR`, and the `MESH_WAKE_*` / `MESH_INTERRUPT_*` policy — see the
+`./deploy/install.sh v0.2.0`. `deploy/.env` holds `MESH_SECRET`,
+`MESH_DATA_DIR`, and the `MESH_WAKE_*` / `MESH_SPAWN_*` policy — see the
 "Environment variables" section of the README. Nodes connect via
 `deploy/peers.json` with `http://<tailscale-ip>:4098` addresses.

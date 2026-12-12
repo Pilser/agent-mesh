@@ -202,6 +202,73 @@ pub async fn interrupt(
     print_json(&v)
 }
 
+/// WP-M10: build the `POST /api/spawn` body. Required fields are always
+/// present; absent optionals are omitted entirely (not sent as null), so the
+/// server applies its defaults (creator's node, no birth channel, …).
+/// Shared by the CLI and the MCP `mesh_spawn` tool.
+pub fn spawn_body(
+    from_session: Option<&str>,
+    name: &str,
+    task: &str,
+    directory: &str,
+    channel: Option<&str>,
+    node: Option<&str>,
+    agent: Option<&str>,
+    model: Option<&str>,
+) -> Value {
+    let mut body = json!({
+        "name": name,
+        "task": task,
+        "directory": directory,
+    });
+    if let Some(s) = from_session {
+        body["from_session"] = json!(s);
+    }
+    if let Some(c) = channel {
+        body["channel"] = json!(c);
+    }
+    if let Some(n) = node {
+        body["node"] = json!(n);
+    }
+    if let Some(a) = agent {
+        body["agent"] = json!(a);
+    }
+    if let Some(m) = model {
+        body["model"] = json!(m);
+    }
+    body
+}
+
+/// WP-M10: request creation of a new agent on a node. POSTs `/api/spawn` and
+/// prints the result verbatim: `{agent_id, username, session_id, node_id,
+/// started}` on success, `{started:false, reason}` when no slot is free
+/// (a 200, distinct from a refusal). Refusals (`{error:{code,message}}`)
+/// surface as `CliError::Api` carrying the server body, like `wake`.
+pub async fn spawn(
+    client: &ApiClient,
+    from_session: &str,
+    name: &str,
+    task: &str,
+    directory: &str,
+    channel: Option<&str>,
+    node: Option<&str>,
+    agent: Option<&str>,
+    model: Option<&str>,
+) -> Result<(), CliError> {
+    let body = spawn_body(
+        Some(from_session),
+        name,
+        task,
+        directory,
+        channel,
+        node,
+        agent,
+        model,
+    );
+    let v = client.post("/api/spawn", body).await?;
+    print_json(&v)
+}
+
 /// Register (or upsert) an agent under a session id. POSTs to `/api/identity`
 /// (registers on first sight) and prints the returned {agent_id, username,
 /// agent_key}.
@@ -373,5 +440,48 @@ mod tests {
         assert_eq!(v["payload"]["prio"], 1);
         assert_eq!(v["silent"], serde_json::Value::Bool(true));
         assert!(v.get("recipient").is_none());
+    }
+
+    // WP-M10: spawn body carries the required fields; absent optionals are
+    // omitted entirely (never null), present ones are sent verbatim.
+    #[test]
+    fn spawn_body_required_only_omits_optionals() {
+        let v = spawn_body(
+            Some("ses_src"),
+            "reviewer",
+            "review the api",
+            "/data/workspace/api",
+            None,
+            None,
+            None,
+            None,
+        );
+        let obj = v.as_object().unwrap();
+        assert_eq!(obj.len(), 4);
+        assert_eq!(v["from_session"], "ses_src");
+        assert_eq!(v["name"], "reviewer");
+        assert_eq!(v["task"], "review the api");
+        assert_eq!(v["directory"], "/data/workspace/api");
+        for k in ["channel", "node", "agent", "model"] {
+            assert!(obj.get(k).is_none(), "unexpected key {k}");
+        }
+    }
+
+    #[test]
+    fn spawn_body_sends_present_optionals() {
+        let v = spawn_body(
+            Some("ses_src"),
+            "reviewer",
+            "review the api",
+            "/data/workspace/api",
+            Some("general"),
+            Some("n2"),
+            Some("plan"),
+            Some("provider/model"),
+        );
+        assert_eq!(v["channel"], "general");
+        assert_eq!(v["node"], "n2");
+        assert_eq!(v["agent"], "plan");
+        assert_eq!(v["model"], "provider/model");
     }
 }

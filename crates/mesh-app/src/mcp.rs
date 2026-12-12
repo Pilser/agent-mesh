@@ -5,7 +5,7 @@
 use serde_json::{json, Value};
 
 use crate::client::ApiClient;
-use crate::cli::SendRequest;
+use crate::cli::{spawn_body, SendRequest};
 
 #[derive(Debug, thiserror::Error)]
 pub enum McpError {
@@ -68,6 +68,24 @@ fn tool_definitions() -> Vec<ToolDef> {
             name: "mesh_feed",
             description: "Recent messages; optional channel filter.",
             input_schema: json!({"type": "object", "properties": {"channel": {"type": "string"}}}),
+        },
+        ToolDef {
+            name: "mesh_spawn",
+            description: "Create a new agent on a node (node-policy-gated, WP-M10).",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "task": {"type": "string"},
+                    "directory": {"type": "string"},
+                    "channel": {"type": "string"},
+                    "node": {"type": "string"},
+                    "agent": {"type": "string"},
+                    "model": {"type": "string"},
+                    "from_session": {"type": "string"}
+                },
+                "required": ["name", "task", "directory"]
+            }),
         },
     ]
 }
@@ -178,6 +196,7 @@ async fn call_tool(client: &ApiClient, name: &str, args: &Value) -> (String, boo
             let path = channel_path("/api/messages", args);
             get_text(client, &path).await
         }
+        "mesh_spawn" => spawn_tool(client, args).await,
         _ => Err(format!("unknown tool: {name}")),
     };
     match r {
@@ -228,13 +247,47 @@ async fn send_tool(client: &ApiClient, args: &Value) -> Result<String, String> {
     post_text(client, "/api/messages", body).await
 }
 
+// WP-M10: `mesh_spawn` — thin wrapper on `POST /api/spawn`. Required fields
+// are checked here (like `send_tool`); absent optionals are omitted from the
+// body by `cli::spawn_body`. A slot-full `{started:false, reason}` is a 200
+// and is returned as text like any other success; refusals surface as errors.
+async fn spawn_tool(client: &ApiClient, args: &Value) -> Result<String, String> {
+    let name = args
+        .get("name")
+        .and_then(|n| n.as_str())
+        .ok_or_else(|| "missing name".to_string())?;
+    let task = args
+        .get("task")
+        .and_then(|t| t.as_str())
+        .ok_or_else(|| "missing task".to_string())?;
+    let directory = args
+        .get("directory")
+        .and_then(|d| d.as_str())
+        .ok_or_else(|| "missing directory".to_string())?;
+    let opt = |key: &str| args.get(key).and_then(|v| v.as_str());
+    let body = spawn_body(
+        opt("from_session"),
+        name,
+        task,
+        directory,
+        opt("channel"),
+        opt("node"),
+        opt("agent"),
+        opt("model"),
+    );
+    post_text(client, "/api/spawn", body).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    // invariant: the tool list is exactly the known set — a tool added or
+    // dropped without updating this test is a silent surface change.
     #[test]
-    fn tool_list_contains_all_six() {
-        let names: Vec<&str> = tool_definitions().into_iter().map(|t| t.name).collect();
+    fn tool_list_contains_all_seven() {
+        let defs = tool_definitions();
+        let names: Vec<&str> = defs.iter().map(|t| t.name).collect();
         for want in [
             "mesh_about",
             "mesh_agents",
@@ -242,9 +295,17 @@ mod tests {
             "mesh_subscribe",
             "mesh_send",
             "mesh_feed",
+            "mesh_spawn",
         ] {
             assert!(names.contains(&want), "missing {want}");
         }
-        assert_eq!(names.len(), 6);
+        assert_eq!(names.len(), 7);
+        // WP-M10: mesh_spawn requires name/task/directory; the rest optional.
+        let spawn = defs.iter().find(|t| t.name == "mesh_spawn").unwrap();
+        let required = spawn.input_schema["required"]
+            .as_array()
+            .expect("mesh_spawn required must be an array");
+        let required: Vec<&str> = required.iter().filter_map(|r| r.as_str()).collect();
+        assert_eq!(required, ["name", "task", "directory"]);
     }
 }

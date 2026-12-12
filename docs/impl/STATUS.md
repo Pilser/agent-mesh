@@ -57,11 +57,11 @@ one channel, one message; two opens are idempotent.
 | [WP-M10](WP-M10-spawn.md) Agent spawn | PR-D (#13), PR-E (#15), PR-F (#16), PR-G | SP-1…SP-4 | done | One CI fix round on PR-E (Result<bool> pattern). Release binary smoke-tested isolated node: init detection, rename by local agent, spawn → session visible in target dir, registered+subscribed, bootstrap attempted (provider free-quota 429 on this box, not mesh). Published **v0.2.0**; skill updated last (0.2.0). |
 | Skill auto-install — issue #3 | — | — | blocked | Design questions open (auto vs explicit, version source). Deferred past this wave. → **settled 2026-12-12, see WP-M11 below.** |
 
-## Wave 5 — skill sync (planned)
+## Wave 5 — skill sync (done)
 
 | WP | PRs | Invariants | Status | Notes |
 |---|---|---|---|---|
-| [WP-M11](WP-M11-skill-sync.md) Skill auto-update | PR-H | SK-1…SK-3 | todo | Decisions from operator: auto at serve boot **and** `mesh skill sync`; update only when GitHub frontmatter version is newer; version from GitHub file's own frontmatter; every binary updates its own global skill. Design settled, not yet implemented. |
+| [WP-M11](WP-M11-skill-sync.md) Skill auto-update | PR-H (#18) | SK-1…SK-3 | done | Auto at serve boot + `mesh skill sync [--check]`; frontmatter-version compare, update-only-if-newer, atomic writes, `MESH_SKILL_SYNC=off` opt-out. CI check + mesh-app tests green (one fix round: unterminated frontmatter → no version). Closes #3/#17. Skill content + version bump land with the next release. |
 
 **Wave 4 exit:** met — A–F merged with CI `check`+`test` green per crate; `task=all` green on
 main (48910216282); release binary tested; v0.2.0 published; skill updated last.

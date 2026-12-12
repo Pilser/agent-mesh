@@ -20,6 +20,13 @@ pub async fn run(cfg: MeshConfig, tick_override: Option<Duration>) -> Result<(),
     let store = MeshStore::open(&cfg.db_path).await?;
     let node_id = store.node_id();
 
+    // WP-M09 (N-2): seed/refresh the local node profile on this boot's open.
+    // Best-effort detection (never blocks boot); ensure_node_profile applies
+    // only on an actual change, so a routine restart writes no op churn.
+    if let Err(e) = crate::host::ensure_node_profile(&store).await {
+        tracing::warn!(err=%e, "node profile ensure failed; continuing");
+    }
+
     // Two clones: the syncer owns one, the server owns the other.
     let secret = cfg.secret.clone().unwrap_or_default();
     let syncer = Arc::new(Syncer::new(store.clone(), secret));

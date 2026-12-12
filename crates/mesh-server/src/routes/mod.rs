@@ -6,6 +6,7 @@ pub mod agents;
 pub mod channels;
 pub mod action;
 pub mod messages;
+pub mod nodes;
 pub mod peers;
 pub mod stream;
 
@@ -76,6 +77,12 @@ async fn api_route(state: &Arc<AppState>, req: Request<Incoming>) -> HttpRespons
         Some("replies") if method == Method::GET => messages::replies(state.clone(), &query).await,
         Some("stream") if method == Method::GET => stream::handle(state.clone(), &caller).await,
         Some("health") if method == Method::GET => peers::health(state.clone(), &query).await,
+        Some("node") if method == Method::GET => nodes::get_local(state.clone()).await,
+        // Body is consumed first, so `nodes::update` resolves its caller from
+        // the request parts itself (same pattern as action.rs wake/interrupt);
+        // the `caller` computed above is not needed here.
+        Some("node") if method == Method::POST => nodes::update(state.clone(), req).await,
+        Some("nodes") if method == Method::GET => nodes::list(state.clone()).await,
         Some("peers") => peers_route(state.clone(), &method, rest, &query, req).await,
         Some("sync") if rest.get(1).copied() == Some("status") && method == Method::GET => {
             peers::sync_status(state.clone()).await

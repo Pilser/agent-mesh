@@ -2,9 +2,11 @@
 //! fronts. `serve` owns the process and the DB; the CLI and MCP modes are HTTP
 //! clients of the local API and never open the DB (C-2).
 
+mod bootstrap;
 mod client;
 mod cli;
 mod config;
+mod host;
 mod mcp;
 mod serve;
 
@@ -14,10 +16,8 @@ mod cr002_tests;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use mesh_store::MeshStore;
 
 use crate::client::{default_agent, default_api, default_token, ApiClient};
-use crate::config::MeshConfig;
 
 /// Agent Mesh control plane.
 #[derive(Parser)]
@@ -64,6 +64,15 @@ enum Command {
         #[command(subcommand)]
         cmd: Option<PeersCmd>,
     },
+    /// Local node profile (WP-M09).
+    #[command(long_about = "Print the local node's profile (GET /api/node), or update it.\nSubcommands: update [--name X] [--description Y] [--from-session Z].\nAbsent fields are unchanged; empty string is allowed.\n\nExample:\n  mesh node update --name 'dev box' --description 'bench'")]
+    Node {
+        #[command(subcommand)]
+        cmd: Option<NodeCmd>,
+    },
+    /// All known node profiles (WP-M09).
+    #[command(long_about = "List every known node profile with peer addr/enabled where known (GET /api/nodes).\nRead-only.\n\nExample:\n  mesh nodes")]
+    Nodes,
     /// Registered agents.
     #[command(long_about = "List registered agents.\nOptional: --channel <slug> filters to subscribers of a channel.\nRead-only.\n\nExample:\n  mesh agents")]
     Agents {
@@ -174,6 +183,18 @@ enum PeersCmd {
 }
 
 #[derive(Subcommand, Debug)]
+enum NodeCmd {
+    Update {
+        #[arg(long, value_name = "TEXT", help = "New node name (empty allowed).")]
+        name: Option<String>,
+        #[arg(long, value_name = "TEXT", help = "New node description (empty allowed).")]
+        description: Option<String>,
+        #[arg(long, value_name = "SID", help = "Your OpenCode session id; proves a local agent caller ($OPENCODE_SESSION_ID).")]
+        from_session: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
 enum ChannelsCmd {
     List,
     Create {
@@ -210,7 +231,7 @@ pub enum AppError {
 async fn main() -> Result<(), AppError> {
     // Load deploy/.env if present (config.md §6 deployment). Real env wins.
     let _ = dotenvy::dotenv();
-    init_tracing();
+    bootstrap::init_tracing();
     let cli = Cli::parse();
     let Cli { api, token, agent, cmd } = cli;
     let client = |api: Option<String>, token: Option<String>| -> ApiClient {
@@ -219,7 +240,7 @@ async fn main() -> Result<(), AppError> {
     };
 
     match cmd {
-        Command::Init => init_cmd().await,
+        Command::Init => bootstrap::init_cmd().await,
         Command::Serve { tick } => {
             let cfg = config::load()?;
             serve::run(cfg, Some(Duration::from_secs(tick))).await
@@ -238,6 +259,31 @@ async fn main() -> Result<(), AppError> {
                 }
                 PeersCmd::Remove { id } => cli::peers_remove(&c, &id).await?,
             }
+            Ok(())
+        }
+        Command::Node { cmd } => {
+            let c = client(api.clone(), token.clone());
+            match cmd {
+                None => cli::node(&c).await?,
+                Some(NodeCmd::Update {
+                    name,
+                    description,
+                    from_session,
+                }) => {
+                    cli::node_update(
+                        &c,
+                        name.as_deref(),
+                        description.as_deref(),
+                        from_session.as_deref(),
+                    )
+                    .await?
+                }
+            }
+            Ok(())
+        }
+        Command::Nodes => {
+            let c = client(api.clone(), token.clone());
+            cli::nodes(&c).await?;
             Ok(())
         }
         Command::Agents { channel } => {
@@ -387,53 +433,10 @@ async fn main() -> Result<(), AppError> {
     }
 }
 
-
-async fn init_cmd() -> Result<(), AppError> {
-    let cfg = config::load()?;
-    config::ensure_data_dir_mode(&cfg.data_dir)?;
-    // Bootstrap: opening the store mints the node identity and an empty DB.
-    // This is the one allowed pre-serve open.
-    let store = MeshStore::open(&cfg.db_path).await?;
-    write_identity(&cfg, &store).await?;
-    println!("{}", store.node_id().as_str());
-    Ok(())
-}
-
-/// Mirror the DB's node identity into the informational identity file (0600).
-async fn write_identity(cfg: &MeshConfig, store: &MeshStore) -> Result<(), AppError> {
-    let ident = serde_json::json!({
-        "node_id": store.node_id().as_str(),
-        "created_at": chrono::Utc::now().to_rfc3339(),
-    });
-    std::fs::write(&cfg.identity_path, serde_json::to_string_pretty(&ident)?)?;
-    set_0600(&cfg.identity_path);
-    Ok(())
-}
-
-#[cfg(unix)]
-fn set_0600(path: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-}
-
-#[cfg(not(unix))]
-fn set_0600(_: &std::path::Path) {}
-
-fn init_tracing() {
-    let level = std::env::var("MESH_LOG_LEVEL").unwrap_or_else(|_| "info".into());
-    let filter = tracing_subscriber::filter::EnvFilter::try_new(&level)
-        .unwrap_or_else(|_| tracing_subscriber::filter::EnvFilter::new("info"));
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_env_filter(filter)
-        .init();
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use clap::Parser;
-
     #[test]
     fn cli_parses_send_with_from_session_and_to() {
         let cli = Cli::try_parse_from([
@@ -461,7 +464,6 @@ mod tests {
             other => panic!("expected send, got {other:?}"),
         }
     }
-
     #[test]
     fn register_defaults_name_to_agent() {
         let cli = Cli::try_parse_from(["mesh", "register", "--session", "ses_abc"]).unwrap();
@@ -473,7 +475,6 @@ mod tests {
             other => panic!("expected register, got {other:?}"),
         }
     }
-
     #[test]
     fn rename_accepts_agent_or_session() {
         let by_agent =
@@ -495,5 +496,4 @@ mod tests {
             other => panic!("expected rename, got {other:?}"),
         }
     }
-
 }

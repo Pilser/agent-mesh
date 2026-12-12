@@ -43,6 +43,12 @@ pub async fn run(cfg: MeshConfig, tick_override: Option<Duration>) -> Result<(),
     tracing::info!(node = %node_id.as_str(), tick = ?tick, ui_token = cfg.ui_token.is_some(), "mesh node starting");
 
     let server = Server::new(store, syncer, client, server_cfg);
+
+    // WP-M11 (SK-2): detached skill sync at boot; log-only, never blocks.
+    if cfg.skill_sync_enabled {
+        crate::skill_sync::spawn_boot_sync();
+    }
+
     tokio::select! {
         r = server.run() => r?,
         _ = tokio::signal::ctrl_c() => {
@@ -150,6 +156,7 @@ mod tests {
             spawn_enabled: true,
             spawn_only_from: vec!["carol".into()],
             spawn_max_concurrent: 4,
+            skill_sync_enabled: true,
         }
     }
 

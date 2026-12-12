@@ -48,6 +48,8 @@ pub struct MeshConfig {
     pub spawn_enabled: bool,
     pub spawn_only_from: Vec<String>,
     pub spawn_max_concurrent: u32,
+    // Skill sync (WP-M11): automatic serve-boot check, default on.
+    pub skill_sync_enabled: bool,
 }
 
 const DEFAULT_LOCAL_BIND: &str = "127.0.0.1:4097";
@@ -127,6 +129,9 @@ pub fn load() -> Result<MeshConfig, ConfigError> {
         .map(|v| parse_num(&v, "MESH_SPAWN_MAX_CONCURRENT"))
         .transpose()?
         .unwrap_or(2);
+    // WP-M11: skill sync opt-out. Not a strict bool: only `off`
+    // (case-insensitive) disables; anything else (incl. unset) is on.
+    let skill_sync_enabled = skill_sync_enabled(env("MESH_SKILL_SYNC"));
 
     Ok(MeshConfig {
         data_dir,
@@ -154,6 +159,7 @@ pub fn load() -> Result<MeshConfig, ConfigError> {
         spawn_enabled,
         spawn_only_from,
         spawn_max_concurrent,
+        skill_sync_enabled,
     })
 }
 
@@ -312,6 +318,14 @@ fn parse_list(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// WP-M11 opt-out: disabled iff the value is `off` ignoring case/space.
+fn skill_sync_enabled(raw: Option<String>) -> bool {
+    match raw {
+        None => true,
+        Some(v) => !v.trim().eq_ignore_ascii_case("off"),
+    }
+}
+
 fn list_env(key: &str, default: Vec<String>) -> Vec<String> {
     match env(key) {
         None => default,
@@ -395,6 +409,18 @@ mod tests {
         assert!(parse_bool("TRUE", "K").is_err());
         assert!(parse_bool("", "K").is_err());
         assert!(parse_bool("on", "K").is_err());
+    }
+
+    // WP-M11: skill sync — default on; only `off` (any case) disables.
+    #[test]
+    fn skill_sync_opt_out_is_off_only() {
+        assert!(skill_sync_enabled(None));
+        assert!(!skill_sync_enabled(Some("off".into())));
+        assert!(!skill_sync_enabled(Some(" OFF ".into())));
+        assert!(!skill_sync_enabled(Some("Off".into())));
+        assert!(skill_sync_enabled(Some("on".into())));
+        assert!(skill_sync_enabled(Some("false".into())));
+        assert!(skill_sync_enabled(Some("".into())));
     }
 
     // CR-002: list parse — trims, drops empties; empty/blank -> empty list.

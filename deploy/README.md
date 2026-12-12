@@ -87,10 +87,13 @@ README's "Environment variables" section.
 | `MESH_DELIVERY_MAX_ATTEMPTS` | `12` | Attempts before dead-letter. |
 | `MESH_LOG_LEVEL` | `info` | `error`/`warn`/`info`/`debug`. |
 | `MESH_WAKE_ENABLED` | `true` | May the node start headless runs. |
-| `MESH_WAKE_ONLY_FROM` | empty (nobody) | Comma list of ids/usernames/sessions allowed to wake; operator always may. |
+| `MESH_WAKE_ONLY_FROM` | empty (any registered agent) | Comma list of ids/usernames/sessions allowed to wake; operator always may. |
 | `MESH_WAKE_CLASSES` | `dm` | Classes that auto-wake on delivery. |
 | `MESH_WAKE_MAX_CONCURRENT` | `2` | Max simultaneous headless runs. |
 | `MESH_WAKE_COOLDOWN` | `30s` | Per-target cooldown between wakes. |
+| `MESH_SPAWN_ENABLED` | `true` | May this node create new agents on request (`mesh spawn`). Set `false` to disable. |
+| `MESH_SPAWN_ONLY_FROM` | empty (any registered agent) | Comma list of creator ids/usernames/session ids allowed to spawn. Operator/UI always may. |
+| `MESH_SPAWN_MAX_CONCURRENT` | `2` | Max simultaneous spawn bootstrap runs. |
 | `MESH_INTERRUPT_ONLY_FROM` | empty (nobody) | Comma list allowed to interrupt; operator always may. |
 | `MESH_INTERRUPT_REQUIRE_REASON` | `false` | `true` ⇒ interrupt without `--reason` is `422`. |
 | `MESH_AGENT_ID` | unset | Default acting agent id for CLI/MCP. |

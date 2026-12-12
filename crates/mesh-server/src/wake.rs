@@ -127,27 +127,29 @@ impl WakeManager {
     }
 
     /// W-1: the sender must be the operator or in the allow-list. An empty
-    /// allow-list denies everyone except the operator. Entries may be an
-    /// agent_id, a session id, or a username — whichever the operator wrote.
+    /// allow-list allows any registered agent. Entries may be an agent_id,
+    /// a session id, or a username — whichever the operator wrote.
     fn sender_allowed(&self, requested_by: &AgentId) -> bool {
         if is_operator(requested_by) {
             return true;
         }
         let list = &self.cfg.wake_only_from;
         if list.is_empty() {
-            return false;
+            return true;
         }
         list.iter().any(|id| id == requested_by.as_str())
     }
 
-    /// Whether the resolved sender may wake; used by the route. `None` = operator.
+    /// Whether the resolved sender may wake; used by the route. `None` =
+    /// operator (always allowed); an empty allow-list allows any registered
+    /// agent (`Some` profile).
     pub fn requester_allowed(&self, requester: Option<&mesh_domain::AgentProfile>) -> bool {
         match requester {
             None => true,
             Some(a) => {
                 let list = &self.cfg.wake_only_from;
                 if list.is_empty() {
-                    return false;
+                    return true;
                 }
                 list.iter()
                     .any(|e| e == a.agent_id.as_str() || e == &a.session_id || e == &a.username)
@@ -259,8 +261,8 @@ mod tests {
     }
 
     // invariant: W-1 — the route enforces the allow-list with a tolerant match
-    // (agent_id OR session_id OR username); an empty list denies everyone but
-    // the operator, who always may.
+    // (agent_id OR session_id OR username); an empty list allows any
+    // registered agent, and the operator (None) always may.
     #[test]
     fn w1_requester_allowed_matches_any_identifier() {
         let m = WakeManager::new(cfg()); // wake_only_from = ["agent_ok"]
@@ -282,6 +284,17 @@ mod tests {
             m2.requester_allowed(Some(&a)),
             "session id entry must match"
         );
+        // Empty list: any registered agent may wake.
+        let m3 = WakeManager::new({
+            let mut c = cfg();
+            c.wake_only_from = vec![];
+            c
+        });
+        assert!(
+            m3.requester_allowed(Some(&a)),
+            "empty list must allow any registered agent"
+        );
+        assert!(m3.requester_allowed(None), "operator still always allowed");
     }
 
     // invariant: W-2 — the run executes in the target's directory, never the

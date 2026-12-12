@@ -41,7 +41,7 @@ pub struct ServerConfig {
     /// Master switch for the wake capability.
     pub wake_enabled: bool,
     /// Allow-list of agent ids/usernames that may request a wake; `[]` =
-    /// nobody (the operator/UI always may). W-1.
+    /// any registered agent (the operator/UI always may). W-1.
     pub wake_only_from: Vec<String>,
     /// Message classes that auto-wake on delivery (e.g. `["dm"]`).
     pub wake_classes: Vec<String>,
@@ -55,10 +55,11 @@ pub struct ServerConfig {
     /// Require a `reason` on interrupt requests (422 when missing).
     pub interrupt_require_reason: bool,
 
-    // ---- WP-M10: agent spawn policy (node policy, default off; SP-2). ----
+    // ---- WP-M10: agent spawn policy (node policy, default on; SP-2). ----
     /// Master switch for the spawn capability on this node.
     pub spawn_enabled: bool,
-    /// Creator allow-list (agent_id/session/username); `[]` = operator only.
+    /// Creator allow-list (agent_id/session/username); `[]` = any identified
+    /// creator.
     pub spawn_only_from: Vec<String>,
     /// Max simultaneous spawn bootstrap runs sharing the wake runner (SP-2).
     pub spawn_max_concurrent: usize,

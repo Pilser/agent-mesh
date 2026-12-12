@@ -44,7 +44,7 @@ pub struct MeshConfig {
     // Interrupt policy (CR-002 B).
     pub interrupt_only_from: Vec<String>,
     pub interrupt_require_reason: bool,
-    // Spawn policy (WP-M10, SP-2): node-policy, default off.
+    // Spawn policy (WP-M10, SP-2): node-policy, default on.
     pub spawn_enabled: bool,
     pub spawn_only_from: Vec<String>,
     pub spawn_max_concurrent: u32,
@@ -123,7 +123,7 @@ pub fn load() -> Result<MeshConfig, ConfigError> {
     let interrupt_only_from = list_env("MESH_INTERRUPT_ONLY_FROM", Vec::new());
     let interrupt_require_reason = bool_env("MESH_INTERRUPT_REQUIRE_REASON", false)?;
     // WP-M10: spawn policy (SP-2), parsed like the wake ones.
-    let spawn_enabled = bool_env("MESH_SPAWN_ENABLED", false)?;
+    let spawn_enabled = bool_env("MESH_SPAWN_ENABLED", true)?;
     let spawn_only_from = list_env("MESH_SPAWN_ONLY_FROM", Vec::new());
     let spawn_max_concurrent = env("MESH_SPAWN_MAX_CONCURRENT")
         .map(|v| parse_num(&v, "MESH_SPAWN_MAX_CONCURRENT"))
@@ -309,7 +309,8 @@ fn bool_env(key: &str, default: bool) -> Result<bool, ConfigError> {
 }
 
 /// Comma-separated list, entries trimmed, empties dropped. An empty string is
-/// an empty list (`[]` = nobody on the allow-lists).
+/// an empty list (meaning depends on the allow-list: any registered agent for
+/// wake/spawn; nobody but the operator for interrupt).
 fn parse_list(s: &str) -> Vec<String> {
     s.split(',')
         .map(str::trim)

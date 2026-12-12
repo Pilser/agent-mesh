@@ -5,7 +5,7 @@
 //! a remote node is forwarded to that node's peer API with the asserted creator.
 //!
 //! Invariants: SP-1 (top-level session, required directory, verified return),
-//! SP-2 (node spawn policy, default off; target re-checks on a peer forward),
+//! SP-2 (node spawn policy, default on; target re-checks on a peer forward),
 //! SP-3 (registered + subscribed before the bootstrap prompt), SP-4 (a failure
 //! after session creation deletes the session; a refusal writes nothing).
 
@@ -101,8 +101,10 @@ struct CreatorRef {
     node_id: NodeId,
 }
 
-// invariant: SP-2 — operator always passes; an empty list denies every
-// non-operator; otherwise agent_id, session id, or username may match.
+// invariant: SP-2 — operator always passes; an empty list allows any
+// identified creator (any of agent_id/session_id/username present) but
+// denies a creator with no identity at all; otherwise agent_id, session
+// id, or username may match.
 fn spawn_requester_allowed(
     list: &[String],
     agent_id: Option<&str>,
@@ -114,7 +116,7 @@ fn spawn_requester_allowed(
         return true;
     }
     if list.is_empty() {
-        return false;
+        return agent_id.is_some() || session_id.is_some() || username.is_some();
     }
     list.iter().any(|e| {
         agent_id == Some(e.as_str())

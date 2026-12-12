@@ -129,6 +129,98 @@ fn run_sync_fetch_error_writes_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// invariant: SK-3 strengthening — never write into a git worktree.
+#[test]
+fn is_inside_worktree_with_fake_exists() {
+    let p = Path::new("/x/repo/sub/SKILL.md");
+    assert!(is_inside_worktree_with(p, |q| q == Path::new("/x/repo/.git")));
+    assert!(!is_inside_worktree_with(p, |_| false));
+    // `.git` at the file's own level is not an ancestor entry.
+    assert!(!is_inside_worktree_with(p, |q| q == Path::new("/x/repo/sub/SKILL.md/.git")));
+}
+
+#[test]
+fn run_sync_skips_direct_file_inside_worktree() {
+    let dir = temp_dir("wt-direct");
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    let target = repo.join("skills/agent-mesh/SKILL.md");
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::write(&target, skill("0.1.0")).unwrap();
+    let fetch = || Ok(skill("0.2.0"));
+
+    let report = run_sync_paths(&fetch, &[target.clone()]);
+    assert_eq!(report.entries[0].action, Action::SkipWorktree);
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), skill("0.1.0"));
+
+    // --check reports would-skip distinctly too, writing nothing.
+    let report = run_check_paths(&fetch, &[target.clone()]);
+    assert_eq!(report.entries[0].action, Action::SkipWorktree);
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), skill("0.1.0"));
+
+    // Absent (would-Install) path inside the worktree is also skipped.
+    let fresh = repo.join("skills/agent-mesh/OTHER.md");
+    let report = run_sync_paths(&fetch, &[fresh.clone()]);
+    assert_eq!(report.entries[0].action, Action::SkipWorktree);
+    assert!(!fresh.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn run_sync_skips_when_git_is_a_file() {
+    let dir = temp_dir("wt-gitfile");
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join(".git"), "gitdir: /elsewhere/.git/worktrees/repo\n").unwrap();
+    let target = repo.join("SKILL.md");
+    std::fs::write(&target, skill("0.1.0")).unwrap();
+    let fetch = || Ok(skill("0.2.0"));
+    let report = run_sync_paths(&fetch, &[target.clone()]);
+    assert_eq!(report.entries[0].action, Action::SkipWorktree);
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), skill("0.1.0"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn run_sync_skips_symlink_into_worktree_and_writes_outside() {
+    let dir = temp_dir("wt-symlink");
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    let checkout_target = repo.join("skills/agent-mesh/SKILL.md");
+    std::fs::create_dir_all(checkout_target.parent().unwrap()).unwrap();
+    let original = skill("0.1.0");
+    std::fs::write(&checkout_target, &original).unwrap();
+
+    // Global-like path symlinked into the checkout (the reported harm).
+    let global_dir = dir.join("global/opencode/skills/agent-mesh");
+    std::fs::create_dir_all(&global_dir).unwrap();
+    let link = global_dir.join("SKILL.md");
+    std::os::unix::fs::symlink(&checkout_target, &link).unwrap();
+    assert!(is_inside_worktree(&resolve_destination(&link)));
+
+    let fetch = || Ok(skill("0.2.0"));
+    let report = run_sync_paths(&fetch, &[link.clone()]);
+    assert_eq!(report.entries[0].action, Action::SkipWorktree);
+    assert_eq!(std::fs::read_to_string(&checkout_target).unwrap(), original);
+    assert!(link.is_symlink());
+    // Direct atomic_write refuses too (defence in depth).
+    assert!(atomic_write(&link, &skill("0.2.0")).is_err());
+    assert_eq!(std::fs::read_to_string(&checkout_target).unwrap(), original);
+
+    // Rendered line names the worktree skip.
+    let line = &render_lines(&report)[0];
+    assert!(line.contains("skip-worktree"), "{line}");
+    assert!(line.contains("inside git worktree"), "{line}");
+
+    // A normal path outside any worktree still writes.
+    let outside = dir.join("plain/SKILL.md");
+    let report = run_sync_paths(&fetch, &[outside.clone()]);
+    assert_eq!(report.entries[0].action, Action::Install);
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), skill("0.2.0"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn render_lines_show_installed_vs_remote() {
     let report = SyncReport {

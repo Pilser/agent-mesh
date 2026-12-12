@@ -154,6 +154,47 @@ impl DeliveryClient {
         }
     }
 
+    /// The recorded outcome of a session's last turn:
+    /// `GET /api/session/{id}`, mirroring [`is_idle`](Self::is_idle)'s
+    /// URL/auth, and reading `data.outcome` (`"succeeded"` / `"failed"` /
+    /// `"interrupted"`, with a top-level `outcome` accepted as a fallback).
+    ///
+    /// Returns `None` on any transport/parse/non-2xx error or when the
+    /// outcome is missing/empty — callers treat `None` as "not finished
+    /// (or unknown) yet", never as failure.
+    pub async fn session_outcome(&self, t: &DeliveryTarget) -> Option<String> {
+        let url = match endpoint_url(LOOPBACK_HOST, t.port, &t.session_id, "") {
+            Ok(url) => url,
+            Err(_) => return None,
+        };
+
+        let request = self.http.get(url);
+        let request = self.basic_auth_request(request, t);
+
+        let response = match request.send().await {
+            Ok(response) => response,
+            Err(_) => return None,
+        };
+        if !response.status().is_success() {
+            return None;
+        }
+
+        let body: Value = match response.json().await {
+            Ok(body) => body,
+            Err(_) => return None,
+        };
+
+        let outcome = body
+            .get("data")
+            .and_then(|data| data.get("outcome"))
+            .and_then(Value::as_str)
+            .or_else(|| body.get("outcome").and_then(Value::as_str))?;
+        if outcome.is_empty() {
+            return None;
+        }
+        Some(outcome.to_owned())
+    }
+
     /// The exact text that will be sent — pure and byte-checked by tests.
     pub fn render(env: &Envelope) -> String {
         render_envelope(env)

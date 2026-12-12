@@ -47,6 +47,24 @@ impl ApiClient {
         self
     }
 
+    /// True when an acting agent id is set (`--agent` / `MESH_AGENT_ID` as
+    /// applied by `main`); otherwise calls fall back to the operator.
+    pub fn has_agent(&self) -> bool {
+        self.agent_id.as_deref().is_some_and(|s| !s.trim().is_empty())
+    }
+
+    /// A copy of this client acting as `agent_id` (`X-Agent-Id`), leaving
+    /// this client's identity untouched. Used when `--session` resolves to
+    /// an agent mid-command (cli.rs channels subscribe/unsubscribe).
+    pub fn with_agent_id(&self, agent_id: &str) -> Self {
+        Self {
+            http: self.http.clone(),
+            base: self.base.clone(),
+            token: self.token.clone(),
+            agent_id: Some(agent_id.to_string()),
+        }
+    }
+
     async fn send(
         &self,
         method: Method,

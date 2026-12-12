@@ -83,7 +83,7 @@ enum Command {
         channel: Option<String>,
     },
     /// Channels.
-    #[command(long_about = "List, create, or subscribe to channels.\nSubcommands: list (default), create <slug> --description <d>, subscribe <slug>.\n\nExamples:\n  mesh channels create shop --description 'a shop'\n  mesh channels subscribe shop")]
+    #[command(long_about = "List, create, or subscribe to channels.\nSubcommands: list (default), create <slug> --description <d>, subscribe <slug> [--session <sid>], unsubscribe <slug> [--session <sid>].\nIdentity: --session proves the caller; otherwise the global --agent /\nMESH_AGENT_ID applies, else the subscription is recorded for the operator\n(with a warning).\n\nExamples:\n  mesh channels create shop --description 'a shop'\n  mesh channels subscribe shop --session ses_abc123")]
     Channels {
         #[command(subcommand)]
         cmd: Option<ChannelsCmd>,
@@ -234,6 +234,13 @@ enum ChannelsCmd {
     },
     Subscribe {
         slug: String,
+        #[arg(long, value_name = "SID", help = "Your OpenCode session id; proves the caller ($OPENCODE_SESSION_ID).")]
+        session: Option<String>,
+    },
+    Unsubscribe {
+        slug: String,
+        #[arg(long, value_name = "SID", help = "Your OpenCode session id; proves the caller ($OPENCODE_SESSION_ID).")]
+        session: Option<String>,
     },
 }
 
@@ -328,8 +335,11 @@ async fn main() -> Result<(), AppError> {
                 ChannelsCmd::Create { slug, description } => {
                     cli::channels_create(&c, &slug, &description).await?
                 }
-                ChannelsCmd::Subscribe { slug } => {
-                    cli::channels_subscribe(&c, &slug).await?
+                ChannelsCmd::Subscribe { slug, session } => {
+                    cli::channels_subscribe(&c, &slug, session.as_deref()).await?
+                }
+                ChannelsCmd::Unsubscribe { slug, session } => {
+                    cli::channels_unsubscribe(&c, &slug, session.as_deref()).await?
                 }
             }
             Ok(())

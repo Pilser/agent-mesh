@@ -59,6 +59,7 @@ only by dispatching CI (`task=check` / `task=test` / `task=release`).
 | [WP-M08](WP-M08-verify.md) | Verification harness | 3 | `mesh-testkit` | all |
 | [WP-M09](WP-M09-node-profile.md) | Node profiles: directory + rename | 4 | `mesh-domain`, `mesh-store`, `mesh-server`, `mesh-app` | N-1…N-4 |
 | [WP-M10](WP-M10-spawn.md) | Agent spawn: create a mesh agent on a node | 4 | `mesh-opencode`, `mesh-server`, `mesh-app` | SP-1…SP-4 |
+| [WP-M11](WP-M11-skill-sync.md) | Skill auto-install/update from GitHub | 5 | `mesh-app` | SK-1…SK-3 |
 
 ## Invariants
 
@@ -99,6 +100,9 @@ Tests carry `// invariant: <id>`. A test that does not name an invariant is not 
 | **SP-2** | Spawn is default-off node policy (`MESH_SPAWN_*`); the target node re-checks on forward | M10 |
 | **SP-3** | Spawned agent is registered + pre-subscribed to its birth channel before its first prompt | M10 |
 | **SP-4** | A failed spawn after session creation leaves no orphan profile (cleanup, A-4) | M10 |
+| **SK-1** | Skill updates iff GitHub frontmatter version > installed (or absent); never downgrade | M11 |
+| **SK-2** | Fetch failure never fails boot; writes are atomic (temp + rename) | M11 |
+| **SK-3** | Only global skill locations are written; claude/agents copies only if pre-existing | M11 |
 
 ## Waves
 

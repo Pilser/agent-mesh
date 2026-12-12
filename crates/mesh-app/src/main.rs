@@ -206,6 +206,8 @@ enum PeersCmd {
 
 #[derive(Subcommand, Debug)]
 enum NodeCmd {
+    /// Update the local node's name and/or description.
+    #[command(long_about = "Update the local node's profile (POST /api/node).\nOptional: --name <TEXT>, --description <TEXT> (absent = unchanged, empty allowed), --from-session <sid> proves a local agent caller.\nAny agent hosted on this node, or the operator, may update.\nPrints the updated profile.\n\nExample:\n  mesh node update --name 'dev box' --description 'bench' --from-session ses_src")]
     Update {
         #[arg(long, value_name = "TEXT", help = "New node name (empty allowed).")]
         name: Option<String>,

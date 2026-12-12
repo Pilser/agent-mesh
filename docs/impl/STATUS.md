@@ -55,7 +55,13 @@ one channel, one message; two opens are idempotent.
 | (pre) Alias replication — PR #2, fixes #1 | PR-A | P-5, P-6, S-2, S-3 | done | CI `task=all` green (run 48906231890), merged 2026-12-12. |
 | [WP-M09](WP-M09-node-profile.md) Node profiles | PR-B (#12), PR-C (#14) | N-1…N-4 | done | Migration landed as v3 (v2 = CR-001). Detection: hostname/whoami crates + env fallbacks; name pre-fills from hostname. CI check + store/server/app tests green. |
 | [WP-M10](WP-M10-spawn.md) Agent spawn | PR-D (#13), PR-E (#15), PR-F (#16), PR-G | SP-1…SP-4 | done | One CI fix round on PR-E (Result<bool> pattern). Release binary smoke-tested isolated node: init detection, rename by local agent, spawn → session visible in target dir, registered+subscribed, bootstrap attempted (provider free-quota 429 on this box, not mesh). Published **v0.2.0**; skill updated last (0.2.0). |
-| Skill auto-install — issue #3 | — | — | blocked | Design questions open (auto vs explicit, version source). Deferred past this wave. |
+| Skill auto-install — issue #3 | — | — | blocked | Design questions open (auto vs explicit, version source). Deferred past this wave. → **settled 2026-12-12, see WP-M11 below.** |
+
+## Wave 5 — skill sync (planned)
+
+| WP | PRs | Invariants | Status | Notes |
+|---|---|---|---|---|
+| [WP-M11](WP-M11-skill-sync.md) Skill auto-update | PR-H | SK-1…SK-3 | todo | Decisions from operator: auto at serve boot **and** `mesh skill sync`; update only when GitHub frontmatter version is newer; version from GitHub file's own frontmatter; every binary updates its own global skill. Design settled, not yet implemented. |
 
 **Wave 4 exit:** met — A–F merged with CI `check`+`test` green per crate; `task=all` green on
 main (48910216282); release binary tested; v0.2.0 published; skill updated last.

@@ -57,6 +57,8 @@ only by dispatching CI (`task=check` / `task=test` / `task=release`).
 | [WP-M05](WP-M05-server.md) | Local + peer HTTP API, SSE | 3 | `mesh-server` | A-2, A-3, A-4, D-2, D-5 |
 | [WP-M07](WP-M07-app.md) | Binary: serve, CLI, MCP | 3 | `mesh-app` | C-1, C-2, C-3, C-4 |
 | [WP-M08](WP-M08-verify.md) | Verification harness | 3 | `mesh-testkit` | all |
+| [WP-M09](WP-M09-node-profile.md) | Node profiles: directory + rename | 4 | `mesh-domain`, `mesh-store`, `mesh-server`, `mesh-app` | N-1…N-4 |
+| [WP-M10](WP-M10-spawn.md) | Agent spawn: create a mesh agent on a node | 4 | `mesh-opencode`, `mesh-server`, `mesh-app` | SP-1…SP-4 |
 
 ## Invariants
 
@@ -89,6 +91,14 @@ Tests carry `// invariant: <id>`. A test that does not name an invariant is not 
 | **C-2** | The DB directory is `0700` or the process refuses to start | M07 |
 | **C-3** | No env var outside `config.md` changes behavior | M07 |
 | **C-4** | `OPENCODE_SERVER_PASSWORD` unset means no auth header is sent | M03, M07 |
+| **N-1** | A `node` op applies only when `op.node_id == entity_id` (owner-only), LWW | M09 |
+| **N-2** | Node `name`/`description` may be blank; detection never overwrites human edits | M09 |
+| **N-3** | Only the operator or an agent hosted on the local node may update its profile | M09 |
+| **N-4** | Every node lists all known node profiles; `whoami`/`agents` resolve node names | M09 |
+| **SP-1** | Spawn is a top-level session (no `parentID`), `--directory` required, mesh-minted `ses_` id, verified | M10 |
+| **SP-2** | Spawn is default-off node policy (`MESH_SPAWN_*`); the target node re-checks on forward | M10 |
+| **SP-3** | Spawned agent is registered + pre-subscribed to its birth channel before its first prompt | M10 |
+| **SP-4** | A failed spawn after session creation leaves no orphan profile (cleanup, A-4) | M10 |
 
 ## Waves
 

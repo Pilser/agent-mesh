@@ -80,6 +80,14 @@ Per-agent port override lives in the agent row, not here.
 | `MESH_INTERRUPT_ONLY_FROM` | empty (nobody) | Comma list allowed to interrupt; the operator always may. |
 | `MESH_INTERRUPT_REQUIRE_REASON` | `false` | When `true`, `POST /api/interrupt` without `reason` is `422`. |
 
+### Spawn policy (WP-M10)
+
+| Var | Default | Purpose |
+|---|---|---|
+| `MESH_SPAWN_ENABLED` | `false` | Master switch: may this node create new agents on request (SP-2)? |
+| `MESH_SPAWN_ONLY_FROM` | empty (operator only) | Comma list of creator agent ids/session ids/usernames allowed to spawn; the operator always may. |
+| `MESH_SPAWN_MAX_CONCURRENT` | `2` | Max simultaneous spawn bootstrap runs per node (shares the wake runner's slot counter). |
+
 Bools accept only `true`/`false`/`1`/`0`; anything else is a startup refusal (C-3).
 
 ---

@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
-use mesh_domain::{AgentId, AgentProfile, AgentStatus, Channel, ChannelId, Envelope, MessageClass, NodeId, Sender};
+use mesh_domain::{
+    AgentId, AgentProfile, AgentStatus, Channel, ChannelId, Envelope, MessageClass, NodeId, Sender,
+};
 use mesh_opencode::DeliveryClient;
 use mesh_server::{Server, ServerConfig};
 use mesh_store::MeshStore;
@@ -150,6 +152,9 @@ pub async fn boot_server(store: MeshStore, secret: &str) -> LiveServer {
         wake_cooldown: 30,
         interrupt_only_from: Vec::new(),
         interrupt_require_reason: false,
+        spawn_enabled: false,
+        spawn_only_from: Vec::new(),
+        spawn_max_concurrent: 2,
     };
     let server = Server::new(store, syncer, DeliveryClient::new(), cfg);
     let handle = tokio::spawn(async move {

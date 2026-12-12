@@ -9,7 +9,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::client::{session_create_url, DeliveryClient, LOOPBACK_HOST};
+use crate::client::{endpoint_url, session_create_url, DeliveryClient, LOOPBACK_HOST};
 use crate::{DeliveryTarget, Outcome};
 
 /// The `location` object of a create-session request.
@@ -113,12 +113,13 @@ impl DeliveryClient {
             status: Some(status),
             error: "OpenCode session create response missing `data`".to_owned(),
         })?;
-        let returned_id = data.get("id").and_then(Value::as_str).ok_or_else(|| {
-            Outcome::Failed {
-                status: Some(status),
-                error: "OpenCode session create response missing `data.id`".to_owned(),
-            }
-        })?;
+        let returned_id =
+            data.get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| Outcome::Failed {
+                    status: Some(status),
+                    error: "OpenCode session create response missing `data.id`".to_owned(),
+                })?;
         let returned_directory = data
             .get("location")
             .and_then(|location| location.get("directory"))
@@ -160,6 +161,45 @@ impl DeliveryClient {
             directory: returned_directory.to_owned(),
             title: title.to_owned(),
         })
+    }
+
+    /// Delete a session: exactly one `DELETE /api/session/{t.session_id}` on
+    /// loopback, basic auth from `t` like the other methods, never retried,
+    /// never panics. A 2xx is `Admitted`; anything else is `Failed`. Used only
+    /// for SP-4 cleanup when a spawn fails after the session was created.
+    pub async fn delete_session(&self, t: &DeliveryTarget) -> Outcome {
+        let url = match endpoint_url(LOOPBACK_HOST, t.port, &t.session_id, "") {
+            Ok(url) => url,
+            Err(error) => {
+                return Outcome::Failed {
+                    status: None,
+                    error,
+                }
+            }
+        };
+
+        let request = self.http.delete(url);
+        let request = self.basic_auth_request(request, t);
+
+        let response = match request.send().await {
+            Ok(response) => response,
+            Err(err) => {
+                return Outcome::Failed {
+                    status: err.status().map(|status| status.as_u16()),
+                    error: format!("OpenCode session delete failed: {err}"),
+                }
+            }
+        };
+
+        let status = response.status().as_u16();
+        if (200..=299).contains(&status) {
+            Outcome::Admitted { status }
+        } else {
+            Outcome::Failed {
+                status: Some(status),
+                error: format!("OpenCode returned HTTP {status}"),
+            }
+        }
     }
 }
 
@@ -297,11 +337,17 @@ mod tests {
         assert_eq!(body["title"], "reviewer");
         assert_eq!(body["location"]["directory"], "/data/workspace/api");
         // invariant: SP-1 — never a child session.
-        assert!(body.get("parentID").is_none(), "parentID must never be sent: {body}");
+        assert!(
+            body.get("parentID").is_none(),
+            "parentID must never be sent: {body}"
+        );
         // Absent optionals are skipped, not sent as null.
         assert!(body.get("agent").is_none(), "agent must be skipped: {body}");
         assert!(body.get("model").is_none(), "model must be skipped: {body}");
-        assert!(body.get("metadata").is_none(), "metadata must be skipped: {body}");
+        assert!(
+            body.get("metadata").is_none(),
+            "metadata must be skipped: {body}"
+        );
 
         // Exactly one POST: no retry, no extra request.
         assert!(rx.try_recv().is_err());
@@ -314,8 +360,7 @@ mod tests {
 
         match client.create_session(&request(), &target(port)).await {
             Err(Outcome::Failed {
-                status: Some(500),
-                ..
+                status: Some(500), ..
             }) => {}
             other => panic!("expected Failed 500, got {other:?}"),
         }
@@ -332,9 +377,18 @@ mod tests {
         let client = DeliveryClient::new();
 
         match client.create_session(&request(), &target(port)).await {
-            Err(Outcome::Failed { status: Some(200), error }) => {
-                assert!(error.contains("ses_OTHER"), "error names returned id: {error}");
-                assert!(error.contains("ses_01TEST"), "error names requested id: {error}");
+            Err(Outcome::Failed {
+                status: Some(200),
+                error,
+            }) => {
+                assert!(
+                    error.contains("ses_OTHER"),
+                    "error names returned id: {error}"
+                );
+                assert!(
+                    error.contains("ses_01TEST"),
+                    "error names requested id: {error}"
+                );
             }
             other => panic!("expected Failed on id mismatch, got {other:?}"),
         }
@@ -352,8 +406,14 @@ mod tests {
         let client = DeliveryClient::new();
 
         match client.create_session(&request(), &target(port)).await {
-            Err(Outcome::Failed { status: Some(200), error }) => {
-                assert!(error.contains("/elsewhere"), "error names returned dir: {error}");
+            Err(Outcome::Failed {
+                status: Some(200),
+                error,
+            }) => {
+                assert!(
+                    error.contains("/elsewhere"),
+                    "error names returned dir: {error}"
+                );
                 assert!(
                     error.contains("/data/workspace/api"),
                     "error names requested dir: {error}"
@@ -385,9 +445,28 @@ mod tests {
         let captured = capture(&rx);
         let body: Value = serde_json::from_str(&captured.body).expect("json body");
         assert_eq!(body["agent"], "plan");
-        assert_eq!(body["model"], json!({"id": "gpt-x", "providerID": "openai"}));
+        assert_eq!(
+            body["model"],
+            json!({"id": "gpt-x", "providerID": "openai"})
+        );
         assert!(body["model"].get("parentID").is_none());
         assert!(body.get("parentID").is_none());
         assert_eq!(body["metadata"]["mesh_spawn"]["by"], "agent_1");
+    }
+
+    // invariant: SP-4 — cleanup deletes the just-created session by id.
+    #[tokio::test]
+    async fn invariant_sp4_delete_session_wire_shape() {
+        let (port, rx) = spawn_fake_json(200, r#"{"data":{}}"#);
+        let client = DeliveryClient::new();
+
+        let outcome = client.delete_session(&target(port)).await;
+        assert_eq!(outcome, Outcome::Admitted { status: 200 });
+
+        let captured = capture(&rx);
+        assert_eq!(
+            captured.request_line,
+            "DELETE /api/session/ses_01TEST HTTP/1.1"
+        );
     }
 }

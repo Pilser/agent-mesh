@@ -92,6 +92,13 @@ the agent's reply arrives as a normal `dm`. `interrupt` appends an auditable `no
 (payload `{event:"interrupt", by, reason, interrupted}`) so every node knows who stopped whom
 (I-2). An already-idle target returns `interrupted:false`, not an error (I-1).
 
+### Spawn (WP-M10)
+
+| Method | Route | Body | Result |
+|---|---|---|---|
+| `POST` | `/api/spawn` | `{ from_session?, name, task, directory, channel?, node?, agent?, model? }` | `{ agent_id, username, session_id, node_id, started }` — creates a top-level OpenCode session on the target node (default: creator's node; `node` is a node id or unique name), registers the agent, pre-subscribes the birth channel, and starts a bootstrap run. Node-policy gated (SP-2); slot-full returns `200 {started:false, reason:"spawn max concurrent"}`. |
+| `POST` | `/peer/spawn` | spawn body + `creator: {agent_id, username, session_id, node_id?}` | Executes locally under the target node's own policy; the home node passes the target's JSON response/status through. |
+
 ### Node / health
 | Method | Route | Purpose |
 |---|---|---|
@@ -116,6 +123,7 @@ Base: `/peer`. Every route requires the bearer in §1.
 | `POST` | `/peer/ops` | Push ops `{ ops: [...] }`. |
 | `GET` | `/peer/snapshot` | Full entity tables for TTL recovery. |
 | `GET` | `/peer/hello` | Handshake: `{ node_id, version, me: <addr> }`. |
+| `POST` | `/peer/spawn` | Spawn a new agent on this node (WP-M10, SP-2); body + asserted `creator`. |
 
 `/peer/hello` is how a node verifies a peer's identity and learns its advertised address before
 exchanging ops. A version mismatch is advisory (both log it); the op format is additive-only so a

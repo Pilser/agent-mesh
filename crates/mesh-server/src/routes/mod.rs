@@ -2,12 +2,13 @@
 //! owns the two routers (local + peer) and the query-string parsing used by
 //! them.
 
+pub mod action;
 pub mod agents;
 pub mod channels;
-pub mod action;
 pub mod messages;
 pub mod nodes;
 pub mod peers;
+pub mod spawn;
 pub mod stream;
 
 use std::collections::HashMap;
@@ -49,6 +50,7 @@ pub async fn route_peer(state: &Arc<AppState>, req: Request<Incoming>) -> HttpRe
         ("GET", "/peer/ops") => peers::ops_get(state.clone(), &query).await,
         ("POST", "/peer/ops") => peers::ops_post(state.clone(), req).await,
         ("GET", "/peer/snapshot") => peers::snapshot(state.clone()).await,
+        ("POST", "/peer/spawn") => spawn::peer_spawn(state.clone(), req).await,
         _ => crate::respond::not_found("route"),
     }
 }
@@ -70,7 +72,10 @@ async fn api_route(state: &Arc<AppState>, req: Request<Incoming>) -> HttpRespons
         Some("resolve") if method == Method::GET && rest.len() == 2 => {
             agents::resolve(state.clone(), rest[1]).await
         }
-        Some("channels") => channels_route(state.clone(), &caller, &method, rest, &query, req).await,
+        Some("channels") => {
+            channels_route(state.clone(), &caller, &method, rest, &query, req).await
+        }
+        Some("spawn") if method == Method::POST => spawn::spawn(state.clone(), req).await,
         Some("wake") if method == Method::POST => action::wake(state.clone(), req).await,
         Some("interrupt") if method == Method::POST => action::interrupt(state.clone(), req).await,
         Some("messages") => messages_route(state.clone(), &method, rest, &query, req).await,

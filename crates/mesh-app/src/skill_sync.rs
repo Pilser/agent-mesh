@@ -81,22 +81,27 @@ pub fn parse_version(content: &str) -> Option<Version> {
     if first.trim() != "---" {
         return None;
     }
+    // Hold the first `version:` parse until the block closes: an
+    // unterminated block is not frontmatter, so EOF before `---` => None.
+    let mut candidate: Option<Option<Version>> = None;
     for line in lines {
         let line = line.trim();
         if line == "---" || line == "..." {
-            return None;
+            return candidate.flatten();
         }
-        if let Some(rest) = line.strip_prefix("version:") {
-            let value = rest.trim();
-            let value = if value.len() >= 2
-                && ((value.starts_with('"') && value.ends_with('"'))
-                    || (value.starts_with('\'') && value.ends_with('\'')))
-            {
-                value[1..value.len() - 1].trim()
-            } else {
-                value
-            };
-            return Version::parse(value);
+        if candidate.is_none() {
+            if let Some(rest) = line.strip_prefix("version:") {
+                let value = rest.trim();
+                let value = if value.len() >= 2
+                    && ((value.starts_with('"') && value.ends_with('"'))
+                        || (value.starts_with('\'') && value.ends_with('\'')))
+                {
+                    value[1..value.len() - 1].trim()
+                } else {
+                    value
+                };
+                candidate = Some(Version::parse(value));
+            }
         }
     }
     None

@@ -48,6 +48,20 @@ one channel, one message; two opens are idempotent.
 
 ---
 
+## Wave 4 — node profiles + agent spawn (in flight)
+
+| WP | PRs | Invariants | Status | Notes |
+|---|---|---|---|---|
+| (pre) Alias replication — PR #2, fixes #1 | PR-A | P-5, P-6, S-2, S-3 | review | CI `check` green; needs CI `task=all` on the branch, then merge before WP-M09 (shared `apply_remote_op`). |
+| [WP-M09](WP-M09-node-profile.md) Node profiles | PR-B (domain+store), PR-C (detect+API+CLI) | N-1…N-4 | todo | Docs written 2026-12-12. Decisions: name pre-fills from hostname (blank if undetected); any agent hosted on the node may rename/redescribe it. |
+| [WP-M10](WP-M10-spawn.md) Agent spawn | PR-D (opencode client, parallel), PR-E (orchestration), PR-F (CLI+MCP), PR-G (release+skill) | SP-1…SP-4 | todo | Docs written 2026-12-12. Decisions: `--node` default = creator's node, `--directory` required, top-level session (no `parentID`), mesh-minted `ses_` ids (verified live vs V2 2.5.1). |
+| Skill auto-install — issue #3 | — | — | blocked | Design questions open (auto vs explicit, version source). **Not** in this wave's code; skill *content* updates land last in PR-G after the release binary is tested. |
+
+**Wave 4 exit:** PR-A merged; B–F merged with CI `check`+`test` green per crate; release
+binary (`task=release`) tested two-node by hand; publish next version; skill updated last.
+
+---
+
 ## Known risks to verify, not assume
 
 Found while planning; each is checked by M08 rather than trusted.

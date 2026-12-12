@@ -12,6 +12,8 @@ mod serve;
 
 #[cfg(test)]
 mod cr002_tests;
+#[cfg(test)]
+mod main_tests;
 
 use std::time::Duration;
 
@@ -124,6 +126,26 @@ enum Command {
         from_session: Option<String>,
         #[arg(long, value_name = "TEXT", help = "Optional reason; required when MESH_INTERRUPT_REQUIRE_REASON is set (server refuses otherwise).")]
         reason: Option<String>,
+    },
+    /// Create a new agent on a node (node-policy-gated, WP-M10).
+    #[command(long_about = "Request creation of a new top-level agent session on the target node.\nRequired: --from-session <sid>, --name, --task, --directory (absolute path on the target node).\nOptional: --channel <slug>, --node <id|name>, --agent <persona>, --model <provider/model>.\nNode policy decides (MESH_SPAWN_*); omitted --node means the creator's node.\nPrints {agent_id, username, session_id, node_id, started}, or {started:false, reason} when no slot is free.\n\nExample:\n  mesh spawn --from-session ses_src --name reviewer --task 'review the api' --directory /data/workspace/api --channel general")]
+    Spawn {
+        #[arg(long, required = true, value_name = "SID", help = "Your OpenCode session id; proves the creator ($OPENCODE_SESSION_ID).")]
+        from_session: String,
+        #[arg(long, required = true, value_name = "NAME", help = "Display name for the new agent; used to derive its username.")]
+        name: String,
+        #[arg(long, required = true, value_name = "TEXT", help = "What the new agent does; handed to it in its bootstrap prompt.")]
+        task: String,
+        #[arg(long, required = true, value_name = "DIR", help = "Absolute working directory on the target node.")]
+        directory: String,
+        #[arg(long, value_name = "SLUG", help = "Birth channel the new agent is pre-subscribed to.")]
+        channel: Option<String>,
+        #[arg(long, value_name = "NODE", help = "Target node id or name (default: the creator's node).")]
+        node: Option<String>,
+        #[arg(long, value_name = "AGENT", help = "OpenCode persona for the new session (e.g. build, plan).")]
+        agent: Option<String>,
+        #[arg(long, value_name = "MODEL", help = "Model id this agent runs (provider/model).")]
+        model: Option<String>,
     },
     /// Register an agent under a session id.
     #[command(long_about = "Register (or upsert) an agent under a session id.\nRequired: --session <sid>. Optional: --name (default \"agent\"), --description,\n--repo, --directory, --model.\nPrints {agent_id, username, agent_key}.\n\nExample:\n  mesh register --session ses_abc123 --name planner --description 'planning agent'")]
@@ -361,6 +383,31 @@ async fn main() -> Result<(), AppError> {
             cli::interrupt(&c, &target, from_session.as_deref(), reason.as_deref()).await?;
             Ok(())
         }
+        Command::Spawn {
+            from_session,
+            name,
+            task,
+            directory,
+            channel,
+            node,
+            agent,
+            model,
+        } => {
+            let c = client(api.clone(), token.clone());
+            cli::spawn(
+                &c,
+                &from_session,
+                &name,
+                &task,
+                &directory,
+                channel.as_deref(),
+                node.as_deref(),
+                agent.as_deref(),
+                model.as_deref(),
+            )
+            .await?;
+            Ok(())
+        }
         Command::Register {
             session,
             name,
@@ -429,71 +476,6 @@ async fn main() -> Result<(), AppError> {
             let c = client(api.clone(), token.clone());
             mcp::run(&c).await?;
             Ok(())
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use clap::Parser;
-    #[test]
-    fn cli_parses_send_with_from_session_and_to() {
-        let cli = Cli::try_parse_from([
-            "mesh",
-            "send",
-            "--from-session",
-            "ses_abc",
-            "--to",
-            "all",
-            "--class",
-            "broadcast",
-            "--body",
-            "hi",
-        ])
-        .unwrap();
-        match cli.cmd {
-            Command::Send {
-                class, to, from_session, body, ..
-            } => {
-                assert_eq!(class, "broadcast");
-                assert_eq!(to.as_deref(), Some("all"));
-                assert_eq!(from_session.as_deref(), Some("ses_abc"));
-                assert_eq!(body, "hi");
-            }
-            other => panic!("expected send, got {other:?}"),
-        }
-    }
-    #[test]
-    fn register_defaults_name_to_agent() {
-        let cli = Cli::try_parse_from(["mesh", "register", "--session", "ses_abc"]).unwrap();
-        match cli.cmd {
-            Command::Register { session, name, .. } => {
-                assert_eq!(session, "ses_abc");
-                assert_eq!(name, "agent");
-            }
-            other => panic!("expected register, got {other:?}"),
-        }
-    }
-    #[test]
-    fn rename_accepts_agent_or_session() {
-        let by_agent =
-            Cli::try_parse_from(["mesh", "rename", "--agent", "ag_1", "new-name"]).unwrap();
-        match by_agent.cmd {
-            Command::Rename { username, session } => {
-                assert_eq!(username, "new-name");
-                assert!(session.is_none());
-            }
-            other => panic!("expected rename, got {other:?}"),
-        }
-        let by_session =
-            Cli::try_parse_from(["mesh", "rename", "--session", "ses_abc", "new-name"]).unwrap();
-        match by_session.cmd {
-            Command::Rename { username, session } => {
-                assert_eq!(username, "new-name");
-                assert_eq!(session.as_deref(), Some("ses_abc"));
-            }
-            other => panic!("expected rename, got {other:?}"),
         }
     }
 }

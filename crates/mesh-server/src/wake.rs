@@ -78,6 +78,29 @@ impl WakeManager {
         }
     }
 
+    /// WP-M10 (SP-2): whether a spawn bootstrap run may start, by the spawn
+    /// cap alone. The caller checks this *before* creating a session; the
+    /// wake gates (enabled/cooldown/class) do not apply to spawn.
+    pub fn spawn_slot_available(&self) -> bool {
+        self.active.load(Ordering::SeqCst) < self.cfg.spawn_max_concurrent
+    }
+
+    /// WP-M10: start the bootstrap run for a freshly spawned agent. Like the
+    /// `Started` arm of [`try_start_with`] (count, last-run, spawn) but
+    /// without the wake enabled/max/cooldown gates — spawn policy and the
+    /// slot check are the caller's job (`spawn_slot_available`).
+    pub fn start_prompt(&self, target: &AgentProfile, prompt: &str) -> WakeDecision {
+        let Some(dir) = run_directory(target) else {
+            return WakeDecision::Skipped("no directory");
+        };
+        self.active.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut m) = self.last_run.lock() {
+            m.insert(target.agent_id.clone(), Instant::now());
+        }
+        self.spawn_run(target, &dir, Some(prompt));
+        WakeDecision::Started
+    }
+
     /// The pure decision function — unit-tested, no side effects.
     fn decide(&self, target: &AgentProfile, requested_by: &AgentId) -> WakeDecision {
         if !self.cfg.wake_enabled {
@@ -126,9 +149,8 @@ impl WakeManager {
                 if list.is_empty() {
                     return false;
                 }
-                list.iter().any(|e| {
-                    e == a.agent_id.as_str() || e == &a.session_id || e == &a.username
-                })
+                list.iter()
+                    .any(|e| e == a.agent_id.as_str() || e == &a.session_id || e == &a.username)
             }
         }
     }
@@ -211,6 +233,9 @@ mod tests {
             wake_cooldown: 0,
             interrupt_only_from: vec![],
             interrupt_require_reason: false,
+            spawn_enabled: false,
+            spawn_only_from: vec![],
+            spawn_max_concurrent: 2,
         }
     }
 
@@ -253,7 +278,10 @@ mod tests {
             c.wake_only_from = vec!["ses_ok".into()];
             c
         });
-        assert!(m2.requester_allowed(Some(&a)), "session id entry must match");
+        assert!(
+            m2.requester_allowed(Some(&a)),
+            "session id entry must match"
+        );
     }
 
     // invariant: W-2 — the run executes in the target's directory, never the
@@ -261,7 +289,10 @@ mod tests {
     // falls back to the repo path, and `None` when both are absent.
     #[test]
     fn w2_run_directory_uses_target_directory() {
-        assert_eq!(run_directory(&agent("/proj/t", "/repo/t")), Some("/proj/t".into()));
+        assert_eq!(
+            run_directory(&agent("/proj/t", "/repo/t")),
+            Some("/proj/t".into())
+        );
         assert_eq!(run_directory(&agent("", "/repo/t")), Some("/repo/t".into()));
         assert_eq!(run_directory(&agent("", "")), None);
         let m = WakeManager::new(cfg());
@@ -289,8 +320,14 @@ mod tests {
         c.wake_cooldown = 60;
         let m = WakeManager::new(c);
         let t = agent("/proj/t", "");
-        assert_eq!(m.decide(&t, &AgentId::new("agent_ok")), WakeDecision::Started);
-        m.last_run.lock().unwrap().insert(t.agent_id.clone(), Instant::now());
+        assert_eq!(
+            m.decide(&t, &AgentId::new("agent_ok")),
+            WakeDecision::Started
+        );
+        m.last_run
+            .lock()
+            .unwrap()
+            .insert(t.agent_id.clone(), Instant::now());
         assert_eq!(
             m.decide(&t, &AgentId::new("agent_ok")),
             WakeDecision::Skipped("cooldown")

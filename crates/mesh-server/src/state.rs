@@ -38,7 +38,6 @@ pub struct ServerConfig {
     // ---- CR-002: node-driven wake and interrupt (node policy, never
     // sender-set). All fields default to the "off" position; the node
     // operator enables them explicitly. ----
-
     /// Master switch for the wake capability.
     pub wake_enabled: bool,
     /// Allow-list of agent ids/usernames that may request a wake; `[]` =
@@ -55,6 +54,14 @@ pub struct ServerConfig {
     pub interrupt_only_from: Vec<String>,
     /// Require a `reason` on interrupt requests (422 when missing).
     pub interrupt_require_reason: bool,
+
+    // ---- WP-M10: agent spawn policy (node policy, default off; SP-2). ----
+    /// Master switch for the spawn capability on this node.
+    pub spawn_enabled: bool,
+    /// Creator allow-list (agent_id/session/username); `[]` = operator only.
+    pub spawn_only_from: Vec<String>,
+    /// Max simultaneous spawn bootstrap runs sharing the wake runner (SP-2).
+    pub spawn_max_concurrent: usize,
 }
 
 /// Package version surfaced by `/api/health` and `/peer/hello`.

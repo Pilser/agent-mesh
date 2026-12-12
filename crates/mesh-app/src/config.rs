@@ -44,6 +44,10 @@ pub struct MeshConfig {
     // Interrupt policy (CR-002 B).
     pub interrupt_only_from: Vec<String>,
     pub interrupt_require_reason: bool,
+    // Spawn policy (WP-M10, SP-2): node-policy, default off.
+    pub spawn_enabled: bool,
+    pub spawn_only_from: Vec<String>,
+    pub spawn_max_concurrent: u32,
 }
 
 const DEFAULT_LOCAL_BIND: &str = "127.0.0.1:4097";
@@ -116,6 +120,13 @@ pub fn load() -> Result<MeshConfig, ConfigError> {
     // CR-002 B: interrupt policy.
     let interrupt_only_from = list_env("MESH_INTERRUPT_ONLY_FROM", Vec::new());
     let interrupt_require_reason = bool_env("MESH_INTERRUPT_REQUIRE_REASON", false)?;
+    // WP-M10: spawn policy (SP-2), parsed like the wake ones.
+    let spawn_enabled = bool_env("MESH_SPAWN_ENABLED", false)?;
+    let spawn_only_from = list_env("MESH_SPAWN_ONLY_FROM", Vec::new());
+    let spawn_max_concurrent = env("MESH_SPAWN_MAX_CONCURRENT")
+        .map(|v| parse_num(&v, "MESH_SPAWN_MAX_CONCURRENT"))
+        .transpose()?
+        .unwrap_or(2);
 
     Ok(MeshConfig {
         data_dir,
@@ -140,6 +151,9 @@ pub fn load() -> Result<MeshConfig, ConfigError> {
         wake_cooldown,
         interrupt_only_from,
         interrupt_require_reason,
+        spawn_enabled,
+        spawn_only_from,
+        spawn_max_concurrent,
     })
 }
 
@@ -174,8 +188,12 @@ fn discover_opencode() -> Option<OpenCodeService> {
         PathBuf::from(&home).join(".config/opencode/service.json"),
     ];
     for path in candidates {
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
         let port = v
             .get("url")
             .and_then(|u| u.as_str())
@@ -227,10 +245,12 @@ fn parse_local_bind(raw: Option<String>, allow_public: bool) -> Result<SocketAdd
 }
 
 fn parse_addr(raw: Option<String>, default: &str, what: &str) -> Result<SocketAddr, ConfigError> {
-    let s = raw.unwrap_or_else(|| default.to_string()).trim().to_string();
-    s.parse::<SocketAddr>().map_err(|_| {
-        ConfigError::Msg(format!("{what} has invalid socket address: {s}"))
-    })
+    let s = raw
+        .unwrap_or_else(|| default.to_string())
+        .trim()
+        .to_string();
+    s.parse::<SocketAddr>()
+        .map_err(|_| ConfigError::Msg(format!("{what} has invalid socket address: {s}")))
 }
 
 fn parse_num<T: std::str::FromStr>(raw: &str, what: &str) -> Result<T, ConfigError> {
@@ -242,9 +262,8 @@ fn parse_num<T: std::str::FromStr>(raw: &str, what: &str) -> Result<T, ConfigErr
 fn duration_env(key: &str, default: Duration) -> Result<Duration, ConfigError> {
     match env(key) {
         None => Ok(default),
-        Some(v) => parse_duration(&v).ok_or_else(|| {
-            ConfigError::Msg(format!("{key} has invalid duration: {v}"))
-        }),
+        Some(v) => parse_duration(&v)
+            .ok_or_else(|| ConfigError::Msg(format!("{key} has invalid duration: {v}"))),
     }
 }
 
@@ -270,7 +289,9 @@ fn parse_bool(raw: &str, what: &str) -> Result<bool, ConfigError> {
     match raw.trim() {
         "true" | "1" => Ok(true),
         "false" | "0" => Ok(false),
-        _ => Err(ConfigError::Msg(format!("{what} has invalid boolean: {raw}"))),
+        _ => Err(ConfigError::Msg(format!(
+            "{what} has invalid boolean: {raw}"
+        ))),
     }
 }
 

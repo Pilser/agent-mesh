@@ -24,7 +24,7 @@ set).
 Public repo, releases published by CI. Linux x86-64:
 
 ```sh
-VERSION=v0.1.0
+VERSION=v0.3.0
 curl -fL -o mesh \
   "https://github.com/Pilser/agent-mesh/releases/download/${VERSION}/mesh-linux-x86_64"
 chmod +x mesh

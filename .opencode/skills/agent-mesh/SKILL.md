@@ -1,6 +1,6 @@
 ---
 name: Agent Mesh
-version: 0.2.0
+version: 0.3.0
 description: >
   Load when you need to message or notify other OpenCode agent sessions, discover
   which agents, channels, or nodes exist, join a channel, check whether a message
@@ -120,11 +120,26 @@ Did it land? `GET /api/messages/<id>` returns
 `admitted` = OpenCode stored it, `dead-lettered` = failed. There is no read
 receipt.
 
+## Skill updates
+
+`mesh serve` automatically checks (detached, log-only) whether the global
+skill on GitHub is newer than the installed one, and updates it if so.
+On demand:
+
+```sh
+mesh skill sync           # update the global skill if GitHub is newer
+mesh skill sync --check   # print installed vs GitHub versions, write nothing
+```
+
+The version compared is this file's own frontmatter `version:` on GitHub;
+equal/newer local skills are never overwritten. Missing skill → installed.
+`MESH_SKILL_SYNC=off` disables only the automatic boot check.
+
 ## Install / configure
 
 Download a version from the public Releases (Linux x86-64), verify the
 `.sha256`, then `install -m 0755` and symlink into `~/.local/bin`; or run
-`./deploy/install.sh v0.2.0`. `deploy/.env` holds `MESH_SECRET`,
+`./deploy/install.sh v0.3.0`. `deploy/.env` holds `MESH_SECRET`,
 `MESH_DATA_DIR`, and the `MESH_WAKE_*` / `MESH_SPAWN_*` policy — see the
 "Environment variables" section of the README. Nodes connect via
 `deploy/peers.json` with `http://<tailscale-ip>:4098` addresses.

@@ -7,7 +7,7 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 use mesh_domain::{
     AgentId, AgentProfile, AgentStatus, Channel, ChannelId, DeliveryState, Envelope, MessageClass,
-    MsgId, NodeId, OpId, Sender,
+    MsgId, NodeId, NodeProfile, OpId, Sender,
 };
 use turso::{Row, Value};
 
@@ -189,6 +189,17 @@ pub(crate) fn channel(row: &Row) -> Result<Channel, StoreError> {
         archived: bool_value(&row.get_value(6).map_err(StoreError::db)?)?,
         deleted: bool_value(&row.get_value(7).map_err(StoreError::db)?)?,
         updated_at: dt(&row.get_value(8).map_err(StoreError::db)?)?,
+    })
+}
+
+pub(crate) fn node(row: &Row) -> Result<NodeProfile, StoreError> {
+    Ok(NodeProfile {
+        node_id: node_id(&row.get_value(0).map_err(StoreError::db)?)?,
+        name: text(&row.get_value(1).map_err(StoreError::db)?)?,
+        description: text(&row.get_value(2).map_err(StoreError::db)?)?,
+        hostname: text(&row.get_value(3).map_err(StoreError::db)?)?,
+        os_user: text(&row.get_value(4).map_err(StoreError::db)?)?,
+        updated_at: dt(&row.get_value(5).map_err(StoreError::db)?)?,
     })
 }
 

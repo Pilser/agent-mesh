@@ -3,7 +3,7 @@
 //! win LWW; they never re-mint an op.
 
 use chrono::{DateTime, Utc};
-use mesh_domain::{AgentId, AgentProfile, Channel, ChannelId, Envelope, OpId};
+use mesh_domain::{AgentId, AgentProfile, Channel, ChannelId, Envelope, NodeProfile, OpId};
 use serde::Deserialize;
 use turso::params::Params;
 use turso::{Connection, Value};
@@ -11,6 +11,7 @@ use turso::{Connection, Value};
 use crate::open::{op_insert, remote_apply, MeshStore, OpRow, OPLOG_INSERT};
 use crate::repo::agents::{agent_params, AGENT_UPSERT};
 use crate::repo::channels::{channel_params, CHANNEL_UPSERT};
+use crate::repo::nodes::{node_params, NODE_UPSERT};
 use crate::repo::messages::{message_params, MESSAGE_INSERT};
 use crate::repo::subscriptions::{sub_params, SUB_UPSERT};
 use crate::{convert, StoreError};
@@ -32,6 +33,11 @@ WHERE agent_id = ?1 AND updated_at < ?2
 const DELETE_CHANNEL: &str = r#"
 UPDATE channels SET deleted = 1, updated_at = ?2, updated_by = ?3
 WHERE id = ?1 AND updated_at < ?2
+"#;
+
+const DELETE_NODE: &str = r#"
+UPDATE nodes SET deleted = 1, updated_at = ?2, updated_by = ?3
+WHERE node_id = ?1 AND updated_at < ?2
 "#;
 
 const REDACT_MESSAGE: &str = r#"
@@ -134,6 +140,20 @@ impl MeshStore {
                 let c: Channel = serde_json::from_value(op.payload.clone())?;
                 remote_apply(conn, CHANNEL_UPSERT, channel_params(&c, op.node_id.as_str()), op).await
             }
+            "node" => {
+                // invariant: N-1 — owner guard. A node profile applies only
+                // when the op's author is the node itself; a spoofed remote
+                // profile (op.node_id != entity_id) is never applied or
+                // logged. The payload's own node_id must agree too.
+                if op.node_id.as_str() != op.entity_id {
+                    return Ok(false);
+                }
+                let p: NodeProfile = serde_json::from_value(op.payload.clone())?;
+                if p.node_id.as_str() != op.entity_id {
+                    return Ok(false);
+                }
+                remote_apply(conn, NODE_UPSERT, node_params(&p, op.node_id.as_str()), op).await
+            }
             "subscription" => {
                 let s: RemoteSub = serde_json::from_value(op.payload.clone())?;
                 remote_apply(
@@ -192,6 +212,7 @@ impl MeshStore {
         let sql = match entity.as_str() {
             "agent" => DELETE_AGENT,
             "channel" => DELETE_CHANNEL,
+            "node" => DELETE_NODE,
             "message" => REDACT_MESSAGE,
             _ => return Err(StoreError::Unsupported(format!("entity {entity}"))),
         };
@@ -289,6 +310,14 @@ impl MeshStore {
             ),
             "channel" => (
                 DELETE_CHANNEL,
+                vec![
+                    convert::txt(id),
+                    convert::ts(deleted_at),
+                    convert::txt(self.node_id.as_str()),
+                ],
+            ),
+            "node" => (
+                DELETE_NODE,
                 vec![
                     convert::txt(id),
                     convert::ts(deleted_at),

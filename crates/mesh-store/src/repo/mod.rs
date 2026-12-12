@@ -6,5 +6,6 @@ pub mod deliveries;
 pub mod identity;
 pub mod identity_mut;
 pub mod messages;
+pub mod nodes;
 pub mod oplog;
 pub mod subscriptions;

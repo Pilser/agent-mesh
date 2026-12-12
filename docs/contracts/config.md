@@ -67,6 +67,7 @@ Per-agent port override lives in the agent row, not here.
 | `MESH_DELIVERY_MAX_BACKOFF` | `60s` | Cap on delivery retry backoff. |
 | `MESH_RETENTION` | `0` (keep forever) | Message retention; `0` disables expiry. |
 | `MESH_LOG_LEVEL` | `info` | `error`/`warn`/`info`/`debug`. |
+| `MESH_SKILL_SYNC` | unset (on) | Automatic serve-boot check for a newer global `agent-mesh` skill on GitHub (WP-M11). `off` (case-insensitive, trimmed) disables the boot check; any other value leaves it on. Manual `mesh skill sync` still runs when invoked. |
 
 ### Wake + interrupt policy (CR-002)
 

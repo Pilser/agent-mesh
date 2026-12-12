@@ -9,6 +9,7 @@ mod config;
 mod host;
 mod mcp;
 mod serve;
+mod skill_sync;
 
 #[cfg(test)]
 mod cr002_tests;
@@ -186,6 +187,11 @@ enum Command {
     #[command(long_about = "Resolve a handle (agent_id, username, or session id) to an agent.\nPrints {agent_id, kind}.\n\nExample:\n  mesh resolve planner-3f2a")]
     Resolve {
         handle: String,
+    },
+    /// Sync the global agent-mesh skill from GitHub (WP-M11).
+    Skill {
+        #[command(subcommand)]
+        cmd: skill_sync::SkillCmd,
     },
     /// Stdio MCP server.
     #[command(long_about = "Run as a stdio MCP server for OpenCode agents.\nReads JSON-RPC on stdin, writes responses on stdout.\n\nExample:\n  mesh mcp")]
@@ -474,6 +480,7 @@ async fn main() -> Result<(), AppError> {
             cli::feed(&c, channel.as_deref()).await?;
             Ok(())
         }
+        Command::Skill { cmd } => skill_sync::run_cli(cmd).await,
         Command::Mcp => {
             let c = client(api.clone(), token.clone());
             mcp::run(&c).await?;

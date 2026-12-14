@@ -9,6 +9,7 @@
 //! most `wake_max_concurrent` simultaneous runs; excess is `Skipped`).
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -164,8 +165,11 @@ impl WakeManager {
         let dir = dir.to_owned();
         let prompt = prompt.map(str::to_owned);
         let active = Arc::clone(&self.active);
+        let home = std::env::var("HOME").ok();
+        let bin = resolve_opencode_bin(&self.cfg.opencode_bin, home.as_deref(), is_executable_file);
+        tracing::debug!(bin = %bin, session = %session_id, "spawning headless opencode run");
         tokio::spawn(async move {
-            let mut cmd = tokio::process::Command::new("opencode");
+            let mut cmd = tokio::process::Command::new(&bin);
             cmd.args(["run", "--auto", "-s", &session_id]);
             if let Some(p) = &prompt {
                 cmd.arg(p);
@@ -195,6 +199,55 @@ impl WakeManager {
             password: self.cfg.opencode_password.clone(),
             directory: agent.directory.clone(),
         }
+    }
+}
+
+/// Resolve the `opencode` binary for a headless run, in order:
+///
+/// 1. `cfg_value` (from `MESH_OPENCODE_BIN`) when set and non-empty after
+///    trim — an empty/whitespace value is treated as unset;
+/// 2. `$HOME/.opencode/bin/opencode` when `home` is present (non-empty
+///    after trim) and `exists` accepts that candidate;
+/// 3. bare `"opencode"` (resolved via `PATH`).
+///
+/// Pure apart from the injected `exists` probe, so tests need no real fs.
+pub(crate) fn resolve_opencode_bin(
+    cfg_value: &Option<String>,
+    home: Option<&str>,
+    exists: impl Fn(&Path) -> bool,
+) -> String {
+    if let Some(v) = cfg_value {
+        let t = v.trim();
+        if !t.is_empty() {
+            return t.to_owned();
+        }
+    }
+    if let Some(h) = home.map(str::trim).filter(|h| !h.is_empty()) {
+        let candidate = PathBuf::from(h)
+            .join(".opencode")
+            .join("bin")
+            .join("opencode");
+        if exists(&candidate) {
+            return candidate.to_string_lossy().into_owned();
+        }
+    }
+    "opencode".to_owned()
+}
+
+/// Real-fs probe for the `~/.opencode/bin/opencode` candidate: the path
+/// exists and (on Unix) has at least one execute bit set.
+fn is_executable_file(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        match std::fs::metadata(path) {
+            Ok(m) => m.is_file() && m.permissions().mode() & 0o111 != 0,
+            Err(_) => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
     }
 }
 
@@ -228,6 +281,7 @@ mod tests {
             opencode_port: 4096,
             opencode_username: "opencode".into(),
             opencode_password: None,
+            opencode_bin: None,
             wake_enabled: true,
             wake_only_from: vec!["agent_ok".into()],
             wake_classes: vec!["dm".into()],
@@ -344,6 +398,60 @@ mod tests {
         assert_eq!(
             m.decide(&t, &AgentId::new("agent_ok")),
             WakeDecision::Skipped("cooldown")
+        );
+    }
+
+    // Binary resolution: explicit cfg wins over the home candidate, even
+    // when the candidate exists; surrounding whitespace is trimmed.
+    #[test]
+    fn resolve_explicit_cfg_wins() {
+        let v = Some("  /opt/custom/opencode  ".into());
+        assert_eq!(
+            resolve_opencode_bin(&v, Some("/home/u"), |_| true),
+            "/opt/custom/opencode"
+        );
+        assert_eq!(
+            resolve_opencode_bin(&Some("my-opencode".into()), None, |_| false),
+            "my-opencode"
+        );
+    }
+
+    #[test]
+    fn resolve_home_candidate_when_exists() {
+        assert_eq!(
+            resolve_opencode_bin(&None, Some("/home/u"), |p: &Path| {
+                p == Path::new("/home/u/.opencode/bin/opencode")
+            }),
+            "/home/u/.opencode/bin/opencode"
+        );
+    }
+
+    #[test]
+    fn resolve_falls_back_to_bare_opencode() {
+        // Home present but candidate does not exist.
+        assert_eq!(
+            resolve_opencode_bin(&None, Some("/home/u"), |_| false),
+            "opencode"
+        );
+        // No home at all.
+        assert_eq!(resolve_opencode_bin(&None, None, |_| true), "opencode");
+        // Blank home is treated as missing.
+        assert_eq!(
+            resolve_opencode_bin(&None, Some("  "), |_| true),
+            "opencode"
+        );
+    }
+
+    // Empty/whitespace cfg is treated as unset and falls through.
+    #[test]
+    fn resolve_empty_cfg_is_unset() {
+        assert_eq!(
+            resolve_opencode_bin(&Some("".into()), Some("/home/u"), |_| true),
+            "/home/u/.opencode/bin/opencode"
+        );
+        assert_eq!(
+            resolve_opencode_bin(&Some("   ".into()), None, |_| true),
+            "opencode"
         );
     }
 }

@@ -44,6 +44,7 @@ The binary refuses to start if `data_dir` is world-readable and cannot be tighte
 | `MESH_OPENCODE_PORT` | auto-discovered | Default local OpenCode server port. Discovered from `~/.local/state/opencode/service.json` (`opencode serve` writes the live URL); explicit value wins. |
 | `OPENCODE_SERVER_USERNAME` | `opencode` | Basic auth username. |
 | `OPENCODE_SERVER_PASSWORD` | auto-discovered | If unset, no auth header sent. Discovered from the same `service.json`; explicit value wins. |
+| `MESH_OPENCODE_BIN` | unset (auto) | Explicit `opencode` binary for headless wake/spawn runs. Resolution order: `MESH_OPENCODE_BIN` (trimmed; empty/blank treated as unset) → `~/.opencode/bin/opencode` if it exists and is executable → bare `opencode` on `PATH`. |
 
 **Discovery:** `opencode serve` publishes `{ "url": "http://127.0.0.1:<port>", "password": "…" }` to
 `~/.local/state/opencode/service.json` and `~/.config/opencode/service.json`. The mesh reads these so

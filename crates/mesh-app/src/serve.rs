@@ -72,6 +72,7 @@ fn build_server_config(cfg: &MeshConfig) -> ServerConfig {
         opencode_port: cfg.opencode_port,
         opencode_username: cfg.opencode_username.clone(),
         opencode_password: cfg.opencode_password.clone(),
+        opencode_bin: cfg.opencode_bin.clone(),
         wake_enabled: cfg.wake_enabled,
         wake_only_from: cfg.wake_only_from.clone(),
         wake_classes: cfg.wake_classes.clone(),
@@ -142,6 +143,7 @@ mod tests {
             opencode_port: 4096,
             opencode_username: "opencode".into(),
             opencode_password: None,
+            opencode_bin: Some("/opt/opencode".into()),
             sync_tick: Duration::from_secs(15),
             delivery_tick: Duration::from_secs(2),
             delivery_max_attempts: 12,
@@ -175,5 +177,6 @@ mod tests {
         assert!(sc.spawn_enabled);
         assert_eq!(sc.spawn_only_from, vec!["carol"]);
         assert_eq!(sc.spawn_max_concurrent, 4);
+        assert_eq!(sc.opencode_bin.as_deref(), Some("/opt/opencode"));
     }
 }

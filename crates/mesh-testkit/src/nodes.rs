@@ -145,6 +145,7 @@ pub async fn boot_server(store: MeshStore, secret: &str) -> LiveServer {
         opencode_port: 4096,
         opencode_username: "opencode".to_owned(),
         opencode_password: None,
+        opencode_bin: None,
         wake_enabled: false,
         wake_only_from: Vec::new(),
         wake_classes: vec!["dm".to_owned()],

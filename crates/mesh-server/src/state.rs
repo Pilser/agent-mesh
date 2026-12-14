@@ -34,6 +34,10 @@ pub struct ServerConfig {
     pub opencode_username: String,
     /// OpenCode Basic-auth password (`OPENCODE_SERVER_PASSWORD`); None = no header.
     pub opencode_password: Option<String>,
+    /// Explicit `opencode` binary for headless wake/spawn runs
+    /// (`MESH_OPENCODE_BIN`); None = auto-resolve
+    /// (`~/.opencode/bin/opencode` if executable, else `opencode` on PATH).
+    pub opencode_bin: Option<String>,
 
     // ---- CR-002: node-driven wake and interrupt (node policy, never
     // sender-set). All fields default to the "off" position; the node

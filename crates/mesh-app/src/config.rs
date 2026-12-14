@@ -31,6 +31,7 @@ pub struct MeshConfig {
     pub opencode_port: u16,
     pub opencode_username: String,
     pub opencode_password: Option<String>,
+    pub opencode_bin: Option<String>,
     pub sync_tick: Duration,
     pub delivery_tick: Duration,
     pub delivery_max_attempts: u32,
@@ -103,6 +104,8 @@ pub fn load() -> Result<MeshConfig, ConfigError> {
     let opencode_password = env("OPENCODE_SERVER_PASSWORD")
         .filter(|p| !p.trim().is_empty())
         .or_else(|| discovered.and_then(|d| d.password));
+    // Explicit headless-run binary; unset/blank = auto-resolve in wake.rs.
+    let opencode_bin = opencode_bin_env(env("MESH_OPENCODE_BIN"));
     let sync_tick = duration_env("MESH_SYNC_TICK", Duration::from_secs(15))?;
     let delivery_tick = duration_env("MESH_DELIVERY_TICK", Duration::from_secs(2))?;
     let delivery_max_attempts = env("MESH_DELIVERY_MAX_ATTEMPTS")
@@ -145,6 +148,7 @@ pub fn load() -> Result<MeshConfig, ConfigError> {
         opencode_port,
         opencode_username,
         opencode_password,
+        opencode_bin,
         sync_tick,
         delivery_tick,
         delivery_max_attempts,
@@ -327,6 +331,13 @@ fn skill_sync_enabled(raw: Option<String>) -> bool {
     }
 }
 
+/// `MESH_OPENCODE_BIN`: trimmed; unset or blank-after-trim is `None`
+/// (auto-resolve in `mesh-server` wake: `~/.opencode/bin/opencode` if
+/// executable, else bare `opencode` on PATH).
+fn opencode_bin_env(raw: Option<String>) -> Option<String> {
+    raw.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
+}
+
 fn list_env(key: &str, default: Vec<String>) -> Vec<String> {
     match env(key) {
         None => default,
@@ -422,6 +433,17 @@ mod tests {
         assert!(skill_sync_enabled(Some("on".into())));
         assert!(skill_sync_enabled(Some("false".into())));
         assert!(skill_sync_enabled(Some("".into())));
+    }
+
+    #[test]
+    fn opencode_bin_env_trims_and_treats_blank_as_unset() {
+        assert_eq!(opencode_bin_env(None), None);
+        assert_eq!(opencode_bin_env(Some("".into())), None);
+        assert_eq!(opencode_bin_env(Some("   ".into())), None);
+        assert_eq!(
+            opencode_bin_env(Some("  /opt/opencode  ".into())),
+            Some("/opt/opencode".into())
+        );
     }
 
     // CR-002: list parse — trims, drops empties; empty/blank -> empty list.

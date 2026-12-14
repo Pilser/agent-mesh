@@ -207,10 +207,13 @@ pub async fn send(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse 
                     continue;
                 }
                 if let Ok(Some(target)) = state.store.get_agent(agent_id).await {
-                    match state.wake.try_start_with(&target, &sender_id, Some(prompt)) {
-                        WakeDecision::Started => {}
-                        WakeDecision::Skipped(reason) => {
-                            tracing::info!(%agent_id, reason, "wake skipped");
+                    // Only local recipients wake here (mirrors enqueue loop).
+                    if target.node_id == self_node {
+                        match state.wake.try_start_with(&target, &sender_id, Some(prompt)) {
+                            WakeDecision::Started => {}
+                            WakeDecision::Skipped(reason) => {
+                                tracing::info!(%agent_id, reason, "wake skipped");
+                            }
                         }
                     }
                 }

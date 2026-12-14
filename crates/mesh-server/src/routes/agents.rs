@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use hyper::body::Incoming;
 use hyper::{Request, StatusCode};
 
@@ -32,6 +32,57 @@ struct IdentityBody {
     model: Option<String>,
     #[serde(default)]
     description: Option<String>,
+}
+
+/// Merge an identity update into an existing profile. Returns the merged
+/// profile and whether anything changed; `updated_at` is bumped to `now`
+/// only on a change. Identity fields (username/agent_id/agent_key/node_id/
+/// session_id) are never touched. Rules: directory/repo set when Some and
+/// non-empty after trim; description set whenever Some (even ""); model set
+/// when Some(non-empty), Some("") treated as None; name set when Some,
+/// non-empty and != "agent" — the CLI `register` defaults name to "agent",
+/// and that default must not clobber a real name on re-register.
+fn merge_identity(
+    existing: &AgentProfile,
+    input: &IdentityBody,
+    now: DateTime<Utc>,
+) -> (AgentProfile, bool) {
+    let mut merged = existing.clone();
+    let mut changed = false;
+    if let Some(v) = input.directory.as_deref().map(str::trim) {
+        if !v.is_empty() && v != merged.directory {
+            merged.directory = v.to_owned();
+            changed = true;
+        }
+    }
+    if let Some(v) = input.repo.as_deref().map(str::trim) {
+        if !v.is_empty() && v != merged.repo {
+            merged.repo = v.to_owned();
+            changed = true;
+        }
+    }
+    if let Some(v) = &input.description {
+        if *v != merged.description {
+            merged.description = v.clone();
+            changed = true;
+        }
+    }
+    if let Some(v) = &input.model {
+        if !v.trim().is_empty() && merged.model.as_deref() != Some(v.as_str()) {
+            merged.model = Some(v.clone());
+            changed = true;
+        }
+    }
+    if let Some(v) = input.name.as_deref().map(str::trim) {
+        if !v.is_empty() && v != "agent" && v != merged.name {
+            merged.name = v.to_owned();
+            changed = true;
+        }
+    }
+    if changed {
+        merged.updated_at = now;
+    }
+    (merged, changed)
 }
 
 /// `POST /api/agents/<id>/username` body.
@@ -127,7 +178,21 @@ pub async fn identity(state: Arc<AppState>, req: Request<Incoming>) -> HttpRespo
     };
 
     let agent = match state.store.agent_by_session(&input.session_id).await {
-        Ok(Some(a)) => a,
+        Ok(Some(existing)) => {
+            // Re-register/whoami of a known session merges any supplied
+            // profile fields (see `merge_identity`); unchanged profiles keep
+            // the previous no-touch behaviour.
+            let (merged, changed) = merge_identity(&existing, &input, Utc::now());
+            if changed {
+                if let Err(e) = state.store.apply_local_agent(&merged).await {
+                    tracing::error!(err=%e, "agent identity merge failed");
+                    return respond::internal();
+                }
+                merged
+            } else {
+                existing
+            }
+        }
         Ok(None) => {
             let name = input.name.clone().unwrap_or_else(|| "agent".to_owned());
             let directory = input.directory.clone().unwrap_or_default();
@@ -406,49 +471,4 @@ pub async fn delete(state: Arc<AppState>, caller: &Caller, id: &str) -> HttpResp
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    /// A unique scratch directory per invocation (mirrors mesh-store tests).
-    fn temp_dir(tag: &str) -> PathBuf {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let mut d = std::env::temp_dir();
-        d.push(format!("mesh-server-agent-test-{tag}-{}-{}", std::process::id(), n));
-        d
-    }
-
-    #[test]
-    fn username_validation_matches_contract() {
-        assert!(valid_username("planner-3f2a"));
-        assert!(valid_username("abc"));
-        assert!(!valid_username("ab")); // too short
-        assert!(!valid_username("has space"));
-        assert!(!valid_username("UPPER")); // must be lowercase
-        assert!(!valid_username(&"x".repeat(49))); // too long
-    }
-
-    // invariant: P-5/P-6 — a retired username still resolves to the same agent
-    // id (store-level invariant exercised through the `/api/resolve` backend).
-    #[tokio::test]
-    async fn retired_username_still_resolves() {
-        let dir = temp_dir("p56");
-        let store = mesh_store::MeshStore::open(&dir.join("db.sqlite"))
-            .await
-            .unwrap();
-
-        let a = store
-            .register_identity("Planner Bot", "ses_abcd1234", "d", "repo", None, "")
-            .await
-            .unwrap();
-        let old_username = a.username.clone();
-
-        let renamed = store.rename_agent(&a.agent_id, "fresh-handle").await.unwrap();
-        assert_eq!(renamed.username, "fresh-handle");
-
-        let resolved = store.resolve_handle(&old_username).await.unwrap().unwrap();
-        assert_eq!(resolved.agent_id, a.agent_id);
-    }
-}
+mod tests;

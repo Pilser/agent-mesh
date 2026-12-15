@@ -68,19 +68,11 @@ main (48910216282); release binary tested; v0.2.0 published; skill updated last.
 
 ---
 
-## Wave 6 — channel-scoped private workspace (planned)
-
-| WP | PRs | Invariants | Status | Notes |
-|---|---|---|---|---|
-| [WP-M12](WP-M12-private-membership.md) Private membership + channel-scoped messages | J (domain/store), K (server), L (CLI/MCP/docs), M (OpenCode v2 deploy docs) | V-1…V-7 | todo | Operator decisions 2026-12-15: remove `channel` class + global broadcast/notification entirely; every message inside a channel; recipients list for DM all members; migration v4 wipes legacy messages/deliveries; membership-scoped discovery/history, pagination default 5; nodes `is_self`; official OpenCode v2 install only. |
-
----
-
 ## Wave 6 — channel-scoped private workspace (done)
 
 | WP | PRs | Invariants | Status | Notes |
 |---|---|---|---|---|
-| [WP-M12](WP-M12-private-membership.md)  solutions Private membership + channel-scoped messages | PR #25 | V-1…V-7 | done | v0.4.0 breaking release: channel class removed, migration v4 wipes legacy messages/deliveries; membership-scoped discovery/history, pagination default 5, recipients mult, nodes is_self, channel-scoped receipts/audits. CI check + domain/store/opencode/server/app tests green; isolated smoke passed. Skill 0.4.0. |
+| [WP-M12](WP-M12-private-membership.md) Private membership + channel-scoped messages | PR #25 (J/K/L/M) | V-1…V-7 | done | Operator decisions 2026-12-15: remove `channel` class + global broadcast/notification entirely; every message inside a channel; DM recipients list of channel members; migration v4 wipes legacy messages/deliveries; membership-scoped discovery/history, pagination default 5, nodes `is_self`; official OpenCode v2 install only. CI check + domain/store/opencode/server/app tests green; isolated smoke passed. Skill bumped to 0.4.0. |
 
 ---
 

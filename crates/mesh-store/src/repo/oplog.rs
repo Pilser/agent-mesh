@@ -172,7 +172,16 @@ impl MeshStore {
                 .await
             }
             "message" => {
-                let e: Envelope = serde_json::from_value(op.payload.clone())?;
+                // invariant: V-6 / S-2 — legacy pre-v4 message ops (removed
+                // `channel` class, old `recipient` shape) and malformed
+                // message payloads can still be replayed from peers' retained
+                // `op_log`. Skip them at apply like a dedup hit: not inserted
+                // into `messages`, no op logged, and sync drain continues.
+                // Do not delete the peers' op_log rows (watermarks/paging).
+                let e: Envelope = match serde_json::from_value(op.payload.clone()) {
+                    Ok(e) => e,
+                    Err(_) => return Ok(false),
+                };
                 let applied =
                     remote_apply(conn, MESSAGE_INSERT, message_params(&e, op.node_id.as_str())?, op)
                         .await?;

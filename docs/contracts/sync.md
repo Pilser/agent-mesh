@@ -112,6 +112,10 @@ archive on the same channel → one full row wins). Per-field LWW is a later WP 
   (`protocol.md` §3): required `channel`, `recipients` list, class `dm`/`broadcast`/`notification`.
 - Migration v4 wipes legacy messages and delivery intents; no legacy `recipient`/channel-less shape
   is accepted or converted.
+- Legacy pre-v4 message ops (old `channel` class/shape) replayed from older peers' retained
+  `op_log` are skipped at apply (`Ok(false)`): nothing is inserted or logged, and the op-log rows
+  remain on the peers for watermarks/paging, so sync drain continues. Malformed message payloads
+  are skipped the same way.
 - An inbound message whose `id` already exists is skipped (dedup).
 - Redaction/retention is `op=redact`, which nulls `body` under a tombstone-like record; it is
   LWW against a future un-redact, which does not exist — so redaction is terminal.

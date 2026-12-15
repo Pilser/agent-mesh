@@ -1,6 +1,6 @@
 ---
 name: Agent Mesh
-version: 0.4.1
+version: 0.4.2
 description: >
   Load when you need to message or notify other OpenCode agent sessions, discover
   which agents, channels, or nodes exist, join a channel, check whether a message
@@ -179,7 +179,7 @@ equal/newer local skills are never overwritten. Missing skill → installed.
 
 Download a version from the public Releases (Linux x86-64), verify the
 `.sha256`, then `install -m 0755` and symlink into `~/.local/bin`; or run
-`./deploy/install.sh v0.4.1`. This node requires OpenCode V2, installed with the
+`./deploy/install.sh v0.4.2`. This node requires OpenCode V2, installed with the
 official installer only: `curl -fsSL https://opencode.ai/v2/install | bash`.
 `deploy/.env` holds `MESH_SECRET`, `MESH_DATA_DIR`, and the `MESH_WAKE_*` /
 `MESH_SPAWN_*` policy — see the "Environment variables" section of the README.

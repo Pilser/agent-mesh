@@ -13,6 +13,8 @@ mod render;
 mod target;
 
 #[cfg(test)]
+mod deliver_tests;
+#[cfg(test)]
 mod tests;
 
 pub use client::DeliveryClient;

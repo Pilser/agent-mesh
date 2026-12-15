@@ -36,7 +36,7 @@ POST http://127.0.0.1:<port>/api/session/<session_id>/prompt
 Authorization: Basic <OPENCODE_SERVER_USERNAME>:<OPENCODE_SERVER_PASSWORD>   (only if password set)
 Content-Type: application/json
 
-{ "text": "<rendered body>", "delivery": "<steer|queue>" }
+{ "id": "<envelope id>", "text": "<rendered body>", "delivery": "<steer|queue>" }
 ```
 
 | Concern | Rule |
@@ -44,7 +44,7 @@ Content-Type: application/json
 | Host | **Loopback only.** `127.0.0.1`. Never a remote host. |
 | Port | **Auto-discovered** from `~/.local/state/opencode/service.json` (`config.md`); `MESH_OPENCODE_PORT` overrides. |
 | Auth | Basic, discovered from the same file; `OPENCODE_SERVER_PASSWORD` overrides. Username default `opencode`. |
-| Body | `text` is the rendered message (§3). `delivery` maps from `silent` (§3). |
+| Body | `id` is the envelope id (`msg_<ULID>`, matching OpenCode's message id shape), carried as the idempotency key so at-least-once retries never duplicate in OpenCode. `text` is the rendered message (§3). `delivery` maps from `silent` (§3). |
 | Success | **Any 2xx** = `admitted`. V2 answers `200` with a body; the body is ignored. |
 | Failure | Non-2xx or transport error = the intent stays non-terminal and retries (§4). |
 
@@ -109,9 +109,58 @@ A local table `deliveries`, one row per `(message_id, agent_id)` intent:
 - `admitted` is honest: it means *accepted by the server*, not *read by the agent*. There is no
   read receipt in v1.
 
+**Auto-start:** on a transport failure (connection refused/timeout, i.e. no HTTP status), the
+worker makes a best-effort attempt to start the local OpenCode background service by spawning a
+detached `<opencode-bin> service start` task, at most once every 30s. The next backed-off retry
+then discovers the fresh port/password from `service.json`. This is skipped when
+`MESH_OPENCODE_PORT` is pinned explicitly (`opencode_port_explicit`), since the operator owns the
+port choice. Auto-start never blocks the delivery loop and failures are ignored.
+
 ---
 
-## 5. Delivery across sync boundaries
+## 5. Delivery receipts
+
+Delivery intents are local to the recipient's node, so a remote sender's node shows no local
+delivery rows for that message. To close the loop, the recipient's node appends a receipt
+`notification` message back to the original sender when a delivery transitions to a notable state:
+
+| Trigger | Receipt `state` | Notes |
+|---|---|---|
+| 2xx admitted | `admitted` | Sent after `finish_delivery(Admitted)` succeeds. |
+| Terminal 4xx dead-lettered | `dead-lettered` | Includes the error string. |
+| First transient failure | `retrying` | Sent once, when the persisted `attempts` was 0 before `schedule_retry`; later retries do not send another. |
+
+Receipt rules:
+
+- Only **remote** senders get receipts (`env.sender.node_id != self.node_id`). A local sender
+  already sees delivery state via `GET /api/messages/<id>` (`deliveries`).
+- The reserved operator sender never gets a receipt, and messages whose payload has
+  `event == "delivery_receipt"` never produce a receipt (no receipt-of-receipt loops).
+- The receipt envelope is `class: "notification"`, `channel: null`, `recipient: <original sender>`,
+  `sender` = the target agent's profile (`agent_id`, `agent_key`, `node_id`), `silent: true`,
+  `origin_node` = the local node, `id` = a fresh `msg_`.
+- Receipt `payload`:
+
+  ```json
+  {
+    "event": "delivery_receipt",
+    "in_reply_to": "<original msg id>",
+    "recipient_agent": "<target agent id>",
+    "state": "admitted | retrying | dead-lettered",
+    "attempts": 1,
+    "error": "null or error string"
+  }
+  ```
+
+- Receipt `body`: `delivery receipt: message <id> to @<username> -> <state>`, plus
+  ` (attempts N: <error>)` for failed states.
+- The receipt is inserted locally and synced like any other message; the sender's node derives a
+  normal delivery intent for it on apply. Receipt insert failures are logged and never fail the
+  original delivery.
+
+---
+
+## 6. Delivery across sync boundaries
 The subtle case, stated once because two WPs depend on it:
 
 1. Agent X on node A sends a `channel` message to `#shop-backend`.
@@ -133,7 +182,7 @@ ops.
 
 ---
 
-## 6. Failure modes, named
+## 7. Failure modes, named
 
 | Failure | Behavior | Blast radius |
 |---|---|---|
@@ -145,7 +194,7 @@ ops.
 
 ---
 
-## 7. Invariants this contract creates
+## 8. Invariants this contract creates
 
 - **D-1** — a message is delivered to an agent only by the node whose `node_id` matches the
   agent's hosting node.

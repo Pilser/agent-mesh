@@ -8,6 +8,12 @@
 //! Exponential backoff is paced in memory, per `(msg, agent)` key, capped at
 //! `MAX_BACKOFF`; the persisted `next_at` is respected by `due_deliveries`
 //! (including after a daemon restart). Only terminal 4xx responses dead-letter.
+//!
+//! Delivery receipts notify remote senders on notable transitions; transport
+//! failures also trigger a rate-limited best-effort OpenCode service start.
+
+mod autostart;
+mod receipt;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -33,6 +39,7 @@ pub async fn run(state: Arc<AppState>) {
     // (msg, agent) -> (not-before, current backoff). In-memory pacing only.
     let mut gate: HashMap<(MsgId, AgentId), (Instant, Duration)> = HashMap::new();
     let self_node = state.store.node_id();
+    let mut last_start: Option<Instant> = None;
 
     loop {
         interval.tick().await;
@@ -90,19 +97,41 @@ pub async fn run(state: Arc<AppState>) {
             match state.client.deliver(env, &target).await {
                 mesh_opencode::Outcome::Admitted { .. } => {
                     gate.remove(&key);
-                    if let Err(e) = state
+                    match state
                         .store
                         .finish_delivery(&row.message_id, &row.agent_id, DeliveryState::Admitted, None)
                         .await
                     {
-                        tracing::warn!(err=%e, "finish(admitted) failed");
+                        Ok(()) => {
+                            receipt::maybe_send_receipt(
+                                &state,
+                                env,
+                                &agent,
+                                "admitted",
+                                row.attempts + 1,
+                                None,
+                            )
+                            .await;
+                        }
+                        Err(e) => tracing::warn!(err=%e, "finish(admitted) failed"),
                     }
                 }
                 mesh_opencode::Outcome::Failed { status, error } => {
+                    // Transport error (no HTTP status): OpenCode is probably
+                    // down. Try a detached `opencode service start` at most
+                    // once per 30s unless the operator pinned the port.
+                    if status.is_none()
+                        && !state.cfg.opencode_port_explicit
+                        && autostart::should_attempt_start(last_start, Instant::now())
+                    {
+                        let now = Instant::now();
+                        autostart::maybe_autostart_opencode(&state);
+                        last_start = Some(now);
+                    }
                     if is_terminal(status) {
                         // 4xx except 408/429: terminal, dead-letter.
                         gate.remove(&key);
-                        let _ = state
+                        match state
                             .store
                             .finish_delivery(
                                 &row.message_id,
@@ -110,10 +139,25 @@ pub async fn run(state: Arc<AppState>) {
                                 DeliveryState::DeadLettered,
                                 Some(&error),
                             )
-                            .await;
+                            .await
+                        {
+                            Ok(()) => {
+                                receipt::maybe_send_receipt(
+                                    &state,
+                                    env,
+                                    &agent,
+                                    "dead-lettered",
+                                    row.attempts + 1,
+                                    Some(&error),
+                                )
+                                .await;
+                            }
+                            Err(e) => tracing::warn!(err=%e, "finish(dead-lettered) failed"),
+                        }
                     } else {
                         // Transient: retry forever with capped backoff.
                         // Persist `retrying` + next_at so restarts keep pacing.
+                        let first_failure = row.attempts == 0;
                         let prev = gate.get(&key).map(|(_, b)| *b).unwrap_or_else(|| {
                             Duration::from_secs(1)
                         });
@@ -122,7 +166,7 @@ pub async fn run(state: Arc<AppState>) {
                         let next_at = Utc::now()
                             + chrono::Duration::from_std(backoff)
                                 .unwrap_or_else(|_| chrono::Duration::seconds(1));
-                        if let Err(e) = state
+                        match state
                             .store
                             .schedule_retry(
                                 &row.message_id,
@@ -132,7 +176,19 @@ pub async fn run(state: Arc<AppState>) {
                             )
                             .await
                         {
-                            tracing::warn!(err=%e, "schedule_retry failed");
+                            Ok(()) if first_failure => {
+                                receipt::maybe_send_receipt(
+                                    &state,
+                                    env,
+                                    &agent,
+                                    "retrying",
+                                    row.attempts + 1,
+                                    Some(&error),
+                                )
+                                .await;
+                            }
+                            Ok(()) => {}
+                            Err(e) => tracing::warn!(err=%e, "schedule_retry failed"),
                         }
                     }
                 }

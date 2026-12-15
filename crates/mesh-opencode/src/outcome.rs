@@ -28,9 +28,20 @@ impl Outcome {
     }
 }
 
-/// Terminal means "stop retrying": 4xx except 408 (timeout) and 429 (throttled).
+/// Terminal means "stop retrying": 4xx except 408 (timeout), 409 (busy) and
+/// 429 (throttled).
+///
+/// OpenCode answers `409 SessionBusyErrorEncoded` when a prompt conflicts with
+/// a turn already running in the session; that is transient, not a dead letter.
 ///
 /// `None` (transport error) and all 5xx are non-terminal, so the worker retries.
 pub fn is_terminal(status: Option<u16>) -> bool {
-    matches!(status, Some(code) if (400..=499).contains(&code) && code != 408 && code != 429)
+    matches!(
+        status,
+        Some(code)
+            if (400..=499).contains(&code)
+                && code != 408
+                && code != 409
+                && code != 429
+    )
 }

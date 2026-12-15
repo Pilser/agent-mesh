@@ -11,7 +11,7 @@ use std::sync::Arc;
 use chrono::Utc;
 use mesh_domain::{AgentId, AgentProfile, Envelope, MessageClass, MsgId, Sender};
 
-use crate::auth::is_operator;
+use crate::auth::{is_operator, sender_from_profile};
 use crate::state::AppState;
 
 /// Payload for a delivery receipt notification. Pure; unit-tested.
@@ -73,18 +73,14 @@ pub(crate) fn is_receipt_env(env: &Envelope) -> bool {
 }
 
 async fn receipt_sender(state: &AppState, target: &AgentProfile) -> Sender {
-    match state.store.get_agent(&target.agent_id).await.ok().flatten() {
-        Some(a) => Sender {
-            agent_id: a.agent_id,
-            agent_key: a.agent_key,
-            node_id: a.node_id,
-        },
-        None => Sender {
-            agent_id: target.agent_id.clone(),
-            agent_key: target.agent_key.clone(),
-            node_id: state.store.node_id(),
-        },
-    }
+    let agent = state
+        .store
+        .get_agent(&target.agent_id)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| target.clone());
+    sender_from_profile(&state.store, &agent).await
 }
 
 /// Append and broadcast a delivery receipt when the rules allow it. Failures
@@ -168,6 +164,10 @@ mod tests {
                 agent_id: AgentId::new("ag_sender"),
                 agent_key: "sender".into(),
                 node_id: NodeId::new("n_remote"),
+                username: "sender".into(),
+                name: "Sender".into(),
+                repo: "repo".into(),
+                node_name: "remote-node".into(),
             },
             body: String::new(),
             payload,

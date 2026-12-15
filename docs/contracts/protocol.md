@@ -115,7 +115,11 @@ frozen.
   "sender": {
     "agent_id": "3f2a...",
     "agent_key": "planner@agent-mesh",
-    "node_id": "9c1e..."
+    "node_id": "9c1e...",
+    "username": "planner-3f2a",
+    "name": "Planner Bot",
+    "repo": "agent-mesh",
+    "node_name": "workstation"
   },
   "body": "schema migration is on staging",
   "payload": null,
@@ -131,7 +135,7 @@ frozen.
 | `class` | enum | `dm` \| `broadcast` \| `notification` (§2). |
 | `channel` | string | Required channel slug for every message. |
 | `recipients` | array | `dm`: 1+ unique `agent_id`s; `broadcast`/`notification`: `[]`. |
-| `sender` | object | `agent_id` + `agent_key` + `node_id`. Never synthesized; resolved from `from_session` / `X-Agent-Id`. |
+| `sender` | object | `agent_id` + `agent_key` + `node_id`, enriched with `username`/`name`/`repo` from the agent profile and `node_name` from the hosting node profile (node name, else short node id). Never synthesized; resolved from `from_session` / `X-Agent-Id`. The four enrichment fields are `#[serde(default)]`: envelopes persisted before this fix (v0.4.0) lack them and decode with empty strings. |
 | `body` | string | Verbatim. The mesh never rewrites, trims, or prefixes it. |
 | `payload` | JSON? | Required for `notification`, optional otherwise. |
 | `silent` | bool | `true` = deliver history-only, do not wake the session. Default `false` (wake). |
@@ -225,8 +229,7 @@ operator identity above, so agents see exactly who asked.
 both the agent and the operator identity are active members of that channel.
 The reply is stored and synced like any DM.
 
-**Attribution is mandatory.** Every message the UI shows carries `sender.agent_id` and
-`sender.agent_key`, so a reply is labelled with **which agent replied**. A reply addressed to
+**Attribution is mandatory.** Every message the UI shows carries `sender.agent_id`, `sender.agent_key`, and the enrichment fields (`username`, `name`, `repo`, `node_name`), so a reply is labelled with **which agent replied**. The operator sender uses `username: "operator"`, `name: "Operator"`, `repo: ""`, and `node_name` = the local node's profile name (else short node id). A reply addressed to
 `agent_operator` is never queued for delivery (there is no session); it is **read** by the UI from
 `GET /api/replies` (§7 of `api.md`).
 

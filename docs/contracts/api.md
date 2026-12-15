@@ -61,7 +61,7 @@ Base: `/api`. All bodies JSON. Errors use the refusal shape in §5.
 | `POST` | `/api/messages` | Send. Body `{class, channel, recipients?, body, payload?, silent?, from_session?}` (V-3). |
 | `GET` | `/api/messages` | History for the caller: `?channel=&class=&since=&before=&limit=`. Response `{messages, next}` newest-first; default `limit=5`, max 100, cursor `before` + opaque `next` RFC3339 timestamp (V-5). |
 | `GET` | `/api/messages/<id>` | One message + per-recipient delivery state; agent caller must be able to see it (else `404`). |
-| `GET` | `/api/replies` | **Operator inbox**: DMs whose `recipients` include `agent_operator`, newest first. Each carries `sender.agent_id`/`agent_key` and its `channel`. `?since=&limit=`. |
+| `GET` | `/api/replies` | **Operator inbox**: DMs whose `recipients` include `agent_operator`, newest first. Each carries sender identity (`agent_id`, `agent_key`, plus enriched `username`/`name`/`repo`/`node_name`) and its `channel`. `?since=&limit=`. |
 | `GET` | `/api/stream` | **SSE** of new messages visible to the caller: operator sees all; agent sees channel-scoped messages it is a member for (DM only as sender/recipient). |
 
 `POST /api/messages` sets `id`, `created_at`, `origin_node`, and `sender` from the caller; the
@@ -72,7 +72,10 @@ shape.
 **Identity on send.** The body may carry `from_session` (the sender's OpenCode session id),
 which resolves to an agent — registering it on first sight. Otherwise the local caller from
 `X-Agent-Id` (or the operator when absent) is the sender. A client-supplied `sender`, `id`, or
-`created_at` is ignored (A-3).
+`created_at` is ignored (A-3). The resolved `sender` is enriched with `username`, `name`, `repo`
+from the agent profile and `node_name` from the node profile; the operator sender uses
+`username: "operator"`, `name: "Operator"`, `repo: ""`, and `node_name` = local node profile name
+(else short node id). Older persisted envelopes without these fields decode with empty strings.
 
 **Membership (WP-M12, V-1/V-2).** An agent sender must be actively subscribed to `channel`;
 otherwise `403 not_member` (`agent is not subscribed to channel '<slug>'`). For `dm`, every

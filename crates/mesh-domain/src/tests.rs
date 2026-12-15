@@ -21,6 +21,10 @@ fn sample_envelope() -> Envelope {
             agent_id: AgentId::new("3f2a0000-0000-4000-8000-000000000000"),
             agent_key: "planner@agent-mesh".to_owned(),
             node_id: NodeId::new("9c1e0000-0000-4000-8000-000000000000"),
+            username: "planner-3f2a".to_owned(),
+            name: "Planner Bot".to_owned(),
+            repo: "agent-mesh".to_owned(),
+            node_name: "workstation".to_owned(),
         },
         body: "schema migration is on staging".to_owned(),
         payload: None,
@@ -194,7 +198,7 @@ fn envelope_validate_uses_domain_rules() {
 
 #[test]
 fn envelope_serde_round_trip_is_byte_identical() {
-    let expected = r#"{"id":"msg_01J00000000000000000000000","class":"broadcast","channel":"shop-backend","recipients":[],"sender":{"agent_id":"3f2a0000-0000-4000-8000-000000000000","agent_key":"planner@agent-mesh","node_id":"9c1e0000-0000-4000-8000-000000000000"},"body":"schema migration is on staging","payload":null,"silent":false,"created_at":"2026-12-04T10:00:00Z","origin_node":"9c1e0000-0000-4000-8000-000000000000"}"#;
+    let expected = r#"{"id":"msg_01J00000000000000000000000","class":"broadcast","channel":"shop-backend","recipients":[],"sender":{"agent_id":"3f2a0000-0000-4000-8000-000000000000","agent_key":"planner@agent-mesh","node_id":"9c1e0000-0000-4000-8000-000000000000","username":"planner-3f2a","name":"Planner Bot","repo":"agent-mesh","node_name":"workstation"},"body":"schema migration is on staging","payload":null,"silent":false,"created_at":"2026-12-04T10:00:00Z","origin_node":"9c1e0000-0000-4000-8000-000000000000"}"#;
 
     let first = serde_json::to_string(&sample_envelope()).unwrap();
     assert_eq!(first, expected, "all fields present; nulls are explicit");
@@ -215,6 +219,19 @@ fn envelope_serde_round_trip_is_byte_identical() {
     assert!(first.contains("\"payload\":{\"event\":\"build.failed\",\"ok\":false}"));
     let back: Envelope = serde_json::from_str(&first).unwrap();
     assert_eq!(serde_json::to_string(&back).unwrap(), first);
+}
+
+#[test]
+fn sender_enrichment_fields_default_to_empty_for_old_envelopes() {
+    let old = r#"{"id":"msg_01J00000000000000000000000","class":"broadcast","channel":"shop-backend","recipients":[],"sender":{"agent_id":"3f2a0000-0000-4000-8000-000000000000","agent_key":"planner@agent-mesh","node_id":"9c1e0000-0000-4000-8000-000000000000"},"body":"schema migration is on staging","payload":null,"silent":false,"created_at":"2026-12-04T10:00:00Z","origin_node":"9c1e0000-0000-4000-8000-000000000000"}"#;
+    let env: Envelope = serde_json::from_str(old).unwrap();
+    assert_eq!(env.sender.username, "");
+    assert_eq!(env.sender.name, "");
+    assert_eq!(env.sender.repo, "");
+    assert_eq!(env.sender.node_name, "");
+    // New envelopes always serialize the fields, even when empty.
+    let encoded = serde_json::to_string(&env).unwrap();
+    assert!(encoded.contains(r#""username":"","name":"","repo":"","node_name":"""#));
 }
 
 #[test]

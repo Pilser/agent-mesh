@@ -7,7 +7,8 @@
 
 use hyper::Request;
 
-use mesh_domain::{AgentId, NodeId};
+use mesh_domain::{AgentId, AgentProfile, NodeId, Sender};
+use mesh_store::MeshStore;
 
 use crate::state::{AppState, OPERATOR_AGENT_ID};
 
@@ -73,6 +74,56 @@ pub fn is_operator(id: &AgentId) -> bool {
     id.as_str() == OPERATOR_AGENT_ID
 }
 
+/// Node display label: the node profile's `name`, or the short node id (first
+/// 8 chars) when the name is blank or no profile exists.
+pub(crate) async fn node_display_name(store: &MeshStore, node_id: &NodeId) -> String {
+    let name = match store.get_node(node_id).await.ok().flatten() {
+        Some(p) => p.name,
+        None => String::new(),
+    };
+    crate::routes::nodes::display_name(&name, node_id.as_str())
+}
+
+/// Build a message sender enriched from an agent profile and its hosting node
+/// profile. `username`/`name`/`repo` come from the agent; `node_name` from the
+/// node (short-id fallback when absent or blank).
+pub(crate) async fn sender_from_profile(store: &MeshStore, agent: &AgentProfile) -> Sender {
+    Sender {
+        agent_id: agent.agent_id.clone(),
+        agent_key: agent.agent_key.clone(),
+        node_id: agent.node_id.clone(),
+        username: agent.username.clone(),
+        name: agent.name.clone(),
+        repo: agent.repo.clone(),
+        node_name: node_display_name(store, &agent.node_id).await,
+    }
+}
+
+/// Build the reserved operator sender for the local node.
+pub(crate) async fn sender_operator(store: &MeshStore) -> Sender {
+    let node_id = store.node_id();
+    let node_name = node_display_name(store, &node_id).await;
+    Sender {
+        agent_id: AgentId::new(OPERATOR_AGENT_ID),
+        agent_key: format!("operator@{}", node_id),
+        node_id,
+        username: "operator".to_owned(),
+        name: "Operator".to_owned(),
+        repo: String::new(),
+        node_name,
+    }
+}
+
+/// Resolve a stored agent by id into an enriched sender. The operator id is
+/// always rendered as the reserved operator identity.
+pub(crate) async fn sender_by_agent_id(store: &MeshStore, id: &AgentId) -> Option<Sender> {
+    if is_operator(id) {
+        return Some(sender_operator(store).await);
+    }
+    let agent = store.get_agent(id).await.ok().flatten()?;
+    Some(sender_from_profile(store, &agent).await)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,5 +160,63 @@ mod tests {
     fn operator_literal_is_stable() {
         let _n = NodeId::mint();
         assert_eq!(OPERATOR_AGENT_ID, "agent_operator");
+    }
+
+    #[tokio::test]
+    async fn sender_enrichment_fills_profile_and_node_fields() {
+        use chrono::Utc;
+        use mesh_domain::{AgentStatus, NodeProfile};
+
+        let mut dir = std::env::temp_dir();
+        dir.push(format!(
+            "mesh-server-auth-{}-{}",
+            std::process::id(),
+            NodeId::mint().as_str()
+        ));
+        let store = MeshStore::open(&dir.join("db.sqlite")).await.unwrap();
+        let local = store.node_id();
+        let now = Utc::now();
+        store
+            .apply_local_node(&NodeProfile {
+                node_id: local.clone(),
+                name: "workstation".into(),
+                description: String::new(),
+                hostname: "ws".into(),
+                os_user: "operator".into(),
+                updated_at: now,
+            })
+            .await
+            .unwrap();
+        let profile = AgentProfile {
+            agent_id: AgentId::new("ag_test"),
+            agent_key: "builder@agent-mesh".into(),
+            username: "builder-1234".into(),
+            node_id: local.clone(),
+            session_id: "ses_1234".into(),
+            directory: "/tmp".into(),
+            repo: "agent-mesh".into(),
+            name: "Builder".into(),
+            model: None,
+            description: String::new(),
+            capabilities: Vec::new(),
+            status: AgentStatus::Active,
+            last_seen: now,
+            updated_at: now,
+        };
+
+        let sender = sender_from_profile(&store, &profile).await;
+        assert_eq!(sender.username, "builder-1234");
+        assert_eq!(sender.name, "Builder");
+        assert_eq!(sender.repo, "agent-mesh");
+        assert_eq!(sender.node_name, "workstation");
+
+        let op = sender_operator(&store).await;
+        assert_eq!(op.username, "operator");
+        assert_eq!(op.name, "Operator");
+        assert_eq!(op.repo, "");
+        assert_eq!(op.node_name, "workstation");
+
+        let remote = NodeId::new("12345678-aaaa-bbbb");
+        assert_eq!(node_display_name(&store, &remote).await, "12345678");
     }
 }

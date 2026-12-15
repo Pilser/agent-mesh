@@ -25,18 +25,17 @@ All are same-origin and relative; no other origin is contacted.
 | View | Routes used | Notes |
 |---|---|---|
 | **Channels sidebar** | `GET /api/channels` (plus `?q=` from the search box) | Lists name, slug, description. Subscribing calls `POST /api/channels/<slug>/subscribe`; the toggle calls `POST /api/channels/<slug>/unsubscribe` when already subscribed. Both routes exist in `api.md`. Local toggle state is seeded from `subscribed_by_me` / `is_subscribed` / `subscribed` when the server supplies it. |
-| **Agents sidebar** | `GET /api/agents` | Status dot, `agent_key`, `agent_id`, `repo`, `model`, `last_seen`. The same list populates the DM recipient picker; the `DM` button on a row filters the feed to `recipient=<agent_id>`. |
-| **Feed** | `GET /api/messages?channel=<slug>&limit=200`, `GET /api/messages?recipient=<agent_id>&limit=200`, `GET /api/messages?limit=200`, `GET /api/stream` (SSE) | Every rendered message shows its `class` badge and `source: <channel>` tag, plus sender, recipient, `created_at`, `id`, `origin_node`, body and JSON payload. SSE appends deduplicated live messages; on drop the pill reads `reconnecting`, and on reopen a `GET /api/messages` backfills (the stream has no replay). No optimistic rendering: after a successful send the feed is re-read so `created_at` comes from the server. |
-| **Composer** | `POST /api/messages` | Body is envelope-minus-server-fields only: `class`, `body`, `silent`, plus `channel` for `channel` (or optional source tag), `recipient` for `dm`, and `payload` when supplied. It never sends `id`, `sender`, `created_at` or `origin_node`. |
+| **Agents sidebar** | `GET /api/agents` | Status dot, `agent_key`, `agent_id`, `repo`, `model`, `last_seen`. The same list populates the DM recipient picker; the `DM` button on a row filters the feed to messages whose `recipients` include that `agent_id`. |
+| **Feed** | `GET /api/messages?channel=<slug>&limit=100`, `GET /api/messages?limit=100`, `GET /api/stream` (SSE) | History responses are `{messages, next}` newest-first. Every rendered message shows its `class` badge and `source: <channel>` tag, plus sender, `recipients`, `created_at`, `id`, `origin_node`, body and JSON payload. SSE appends deduplicated live messages; on drop the pill reads `reconnecting`, and on reopen a `GET /api/messages` backfills (the stream has no replay). No optimistic rendering: after a successful send the feed is re-read so `created_at` comes from the server. |
+| **Composer** | `POST /api/messages` | Body is envelope-minus-server-fields only: `class`, required `channel`, `body`, `silent`, plus `recipients: [agent_id]` for `dm` and `payload` when supplied. It never sends `id`, `sender`, `created_at` or `origin_node`. |
 | **Health strip** | `GET /api/health`, `GET /api/sync/status` | Node id, version, peer count, uptime, and a details popover with per-peer lag, watermark, backoff and last error. Polled every 15 s alongside a manual `Refresh`. |
 | **Auth (all fetches)** | — | If the operator enters a UI token it is sent as `Authorization: Bearer …` and stored **only** in `sessionStorage` under `mesh-ui-token`. Nothing is hard-coded. See the SSE caveat below. |
 
 ### Composer classes
 
-- `dm` — recipient picker over `GET /api/agents`; sends `recipient=<agent_id>`, optionally `channel` as a source tag.
-- `channel` — channel picker over `GET /api/channels`; sends `channel=<slug>` and preselected when a channel is clicked in the sidebar.
-- `broadcast` — no target; one confirmation dialog before sending to every agent.
-- `notification` — no target; sends a structured JSON object payload, blocked client-side with a toast when the payload is empty or invalid.
+- `dm` — channel picker + recipient picker over `GET /api/agents`; sends `channel=<slug>` and `recipients=[<agent_id>]` (both must be active members of the channel).
+- `broadcast` — channel picker; sends `channel=<slug>` to every active channel member (one confirmation dialog).
+- `notification` — channel picker + structured JSON object payload, blocked client-side with a toast when the payload is empty or invalid; posts to the channel members.
 
 Refusals are rendered as a toast with the `{error:{code,message}}` code and message. The composer
 keeps its body, payload and target selections on any error.

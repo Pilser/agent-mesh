@@ -16,7 +16,7 @@ use super::{is_terminal, DeliveryClient, DeliveryTarget, Outcome};
 
 pub(super) fn envelope(
     class: MessageClass,
-    channel: Option<&str>,
+    channel: &str,
     payload: Option<Value>,
     silent: bool,
     body: &str,
@@ -24,8 +24,12 @@ pub(super) fn envelope(
     Envelope {
         id: MsgId::new("msg_1"),
         class,
-        channel: channel.map(str::to_owned),
-        recipient: None,
+        channel: channel.to_owned(),
+        recipients: if class == MessageClass::Dm {
+            vec![AgentId::new("agent_2")]
+        } else {
+            Vec::new()
+        },
         sender: Sender {
             agent_id: AgentId::new("agent_1"),
             agent_key: "agent-key".to_owned(),
@@ -200,49 +204,42 @@ fn capture(rx: &Receiver<Captured>) -> Captured {
 }
 
 #[test]
-fn render_is_exact_per_class_including_dm_tag_and_notification_payload() {
-    let dm = envelope(MessageClass::Dm, None, None, false, "hello");
+fn render_is_exact_per_class_including_channel_and_notification_payload() {
+    let dm = envelope(MessageClass::Dm, "general", None, false, "hello");
     assert_eq!(
         DeliveryClient::render(&dm),
-        "[mesh:dm channel=- from=agent-key msg=msg_1]\nhello"
+        "[mesh:dm channel=general from=agent-key msg=msg_1]\nhello"
     );
 
-    // A dm may carry a channel source tag; it must be rendered, not dropped.
-    let dm_tagged = envelope(MessageClass::Dm, Some("shop-backend"), None, false, "hello");
+    let dm_channel = envelope(MessageClass::Dm, "shop-backend", None, false, "hello");
     assert_eq!(
-        DeliveryClient::render(&dm_tagged),
+        DeliveryClient::render(&dm_channel),
         "[mesh:dm channel=shop-backend from=agent-key msg=msg_1]\nhello"
     );
 
-    let channel = envelope(MessageClass::Channel, Some("shop-backend"), None, false, "hello");
-    assert_eq!(
-        DeliveryClient::render(&channel),
-        "[mesh:channel channel=shop-backend from=agent-key msg=msg_1]\nhello"
-    );
-
-    let broadcast = envelope(MessageClass::Broadcast, None, None, false, "hello");
+    let broadcast = envelope(MessageClass::Broadcast, "general", None, false, "hello");
     assert_eq!(
         DeliveryClient::render(&broadcast),
-        "[mesh:broadcast channel=- from=agent-key msg=msg_1]\nhello"
+        "[mesh:broadcast channel=general from=agent-key msg=msg_1]\nhello"
     );
 
     let note = envelope(
         MessageClass::Notification,
-        None,
+        "general",
         Some(json!({"event": "deploy.finished", "service": "api"})),
         true,
         "hello",
     );
     assert_eq!(
         DeliveryClient::render(&note),
-        "[mesh:notification channel=- from=agent-key msg=msg_1]\nhello\n\n--- payload ---\n{\"event\":\"deploy.finished\",\"service\":\"api\"}"
+        "[mesh:notification channel=general from=agent-key msg=msg_1]\nhello\n\n--- payload ---\n{\"event\":\"deploy.finished\",\"service\":\"api\"}"
     );
 
     // No trailing newline is added; an existing one is preserved verbatim.
-    let plain = envelope(MessageClass::Broadcast, None, None, false, "line\n");
+    let plain = envelope(MessageClass::Broadcast, "general", None, false, "line\n");
     assert_eq!(
         DeliveryClient::render(&plain),
-        "[mesh:broadcast channel=- from=agent-key msg=msg_1]\nline\n"
+        "[mesh:broadcast channel=general from=agent-key msg=msg_1]\nline\n"
     );
 }
 
@@ -286,7 +283,7 @@ async fn invariant_d4_silent_is_queue_and_normal_is_steer() {
 
     let silent = envelope(
         MessageClass::Notification,
-        None,
+        "general",
         Some(json!({"event": "x"})),
         true,
         "hi",
@@ -306,7 +303,7 @@ async fn invariant_d4_silent_is_queue_and_normal_is_steer() {
 
     let loud = envelope(
         MessageClass::Notification,
-        None,
+        "general",
         Some(json!({"event": "x"})),
         false,
         "hi",
@@ -333,7 +330,7 @@ async fn invariant_c4_no_auth_header_without_a_password() {
     let note = || {
         envelope(
             MessageClass::Broadcast,
-            None,
+            "general",
             None,
             false,
             "hello",
@@ -365,7 +362,7 @@ async fn invariant_c4_no_auth_header_without_a_password() {
 async fn status_mapping_2xx_admitted_and_terminal_policy() {
     let (port, rx) = spawn_fake(&[200, 429, 503, 404]);
     let client = DeliveryClient::new();
-    let msg = envelope(MessageClass::Dm, None, None, false, "hello");
+    let msg = envelope(MessageClass::Dm, "general", None, false, "hello");
 
     let admitted = client.deliver(&msg, &target(port)).await;
     assert_eq!(admitted, Outcome::Admitted { status: 200 });

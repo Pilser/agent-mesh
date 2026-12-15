@@ -4,8 +4,8 @@
 
 use serde_json::{json, Value};
 
+use crate::cli::{feed_path, spawn_body, validate_send, SendRequest};
 use crate::client::ApiClient;
-use crate::cli::{spawn_body, SendRequest};
 
 #[derive(Debug, thiserror::Error)]
 pub enum McpError {
@@ -17,8 +17,8 @@ pub enum McpError {
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
-/// The frozen agent-facing paragraph (WP-M07).
-pub const ABOUT: &str = "The mesh connects OpenCode agents across machines. Agents register themselves, join public channels, and exchange tagged messages (dm, channel, broadcast, notification). Messages are replicated to every node; delivery happens on the recipient's node. Use mesh_send to communicate; use mesh_channels to discover topics.";
+/// The frozen agent-facing paragraph (WP-M07, updated for WP-M12 membership).
+pub const ABOUT: &str = "The mesh connects OpenCode agents across machines. Agents register themselves, join channels, and exchange tagged messages (dm, broadcast, notification) — every message belongs to a channel and is visible only to its members. Agents see only channels they subscribe to, agents they share a channel with, and messages they are allowed to see. Messages are replicated to every node; delivery happens on the recipient's node. Use mesh_send to communicate; use mesh_channels to discover your channels.";
 
 struct ToolDef {
     name: &'static str,
@@ -35,12 +35,14 @@ fn tool_definitions() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "mesh_agents",
-            description: "List registered agents; optional channel filter.",
-            input_schema: json!({"type": "object", "properties": {"channel": {"type": "string"}}}),
+            description: "List agents visible to the caller: self + channel co-members for an agent (operator sees all); optional channel lists that channel's active members (member-only).",
+            input_schema: json!({"type": "object", "properties": {
+                "channel": {"type": "string", "description": "List active members of this channel (requires membership)."}
+            }}),
         },
         ToolDef {
             name: "mesh_channels",
-            description: "List public channels and their descriptions.",
+            description: "List channels visible to the caller: minimal cards {slug, name, description} for subscribed channels (operator sees all channels).",
             input_schema: json!({"type": "object", "properties": {}}),
         },
         ToolDef {
@@ -50,24 +52,38 @@ fn tool_definitions() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "mesh_send",
-            description: "Send a message (dm/channel/broadcast/notification).",
+            description: "Send a message inside a channel: dm (recipients required, all channel members), broadcast (no recipients, all channel members), or notification (no recipients, payload required, all channel members). The sender must be subscribed to the channel.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "class": {"type": "string", "enum": ["dm", "channel", "broadcast", "notification"]},
-                    "recipient": {"type": "string"},
-                    "channel": {"type": "string"},
+                    "class": {"type": "string", "enum": ["dm", "broadcast", "notification"]},
+                    "channel": {"type": "string", "description": "Required channel slug; sender must be a member."},
+                    "recipients": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "DM only: 1+ agent ids, all active members of the channel (must be omitted/empty for broadcast/notification)."
+                    },
                     "body": {"type": "string"},
-                    "payload": {"type": "object"},
-                    "silent": {"type": "boolean"}
+                    "payload": {"type": "object", "description": "Required for notification; optional otherwise."},
+                    "silent": {"type": "boolean"},
+                    "from_session": {"type": "string", "description": "Sender's OpenCode session id; proves the sender."}
                 },
-                "required": ["class", "body"]
+                "required": ["class", "channel", "body"]
             }),
         },
         ToolDef {
             name: "mesh_feed",
-            description: "Recent messages; optional channel filter.",
-            input_schema: json!({"type": "object", "properties": {"channel": {"type": "string"}}}),
+            description: "Visible message history, newest first and paginated (server default limit 5, max 100). Returns {messages, next}; pass next as before for the next page. Agent callers see only subscribed channels (and DMs they participate in).",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "channel": {"type": "string", "description": "Only this channel (membership required for agents)."},
+                    "class": {"type": "string", "enum": ["dm", "broadcast", "notification"]},
+                    "since": {"type": "string", "description": "Only messages created after this RFC3339 timestamp."},
+                    "before": {"type": "string", "description": "Only messages created before this RFC3339 cursor (from next)."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Page size (omit for the server default 5)."}
+                }
+            }),
         },
         ToolDef {
             name: "mesh_spawn",
@@ -192,10 +208,7 @@ async fn call_tool(client: &ApiClient, name: &str, args: &Value) -> (String, boo
             post_text(client, &format!("/api/channels/{slug}/subscribe"), json!({})).await
         }
         "mesh_send" => send_tool(client, args).await,
-        "mesh_feed" => {
-            let path = channel_path("/api/messages", args);
-            get_text(client, &path).await
-        }
+        "mesh_feed" => feed_tool(client, args).await,
         "mesh_spawn" => spawn_tool(client, args).await,
         _ => Err(format!("unknown tool: {name}")),
     };
@@ -226,14 +239,60 @@ async fn post_text(client: &ApiClient, path: &str, body: Value) -> Result<String
     }
 }
 
+fn opt_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key).and_then(|v| v.as_str())
+}
+
+fn parse_recipients(args: &Value) -> Result<Vec<String>, String> {
+    match args.get("recipients") {
+        None => Ok(Vec::new()),
+        Some(v) if v.is_null() => Ok(Vec::new()),
+        Some(Value::Array(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                match item.as_str() {
+                    Some(s) => out.push(s.to_owned()),
+                    None => return Err("recipients must be an array of agent_id strings".to_string()),
+                }
+            }
+            Ok(out)
+        }
+        Some(_) => Err("recipients must be an array of agent_id strings".to_string()),
+    }
+}
+
+async fn feed_tool(client: &ApiClient, args: &Value) -> Result<String, String> {
+    let limit = match args.get("limit").filter(|v| !v.is_null()) {
+        None => None,
+        Some(v) => {
+            let n = v
+                .as_u64()
+                .ok_or_else(|| "limit must be a positive integer".to_string())?;
+            Some(n as usize)
+        }
+    };
+    let path = feed_path(
+        opt_str(args, "channel"),
+        opt_str(args, "class"),
+        opt_str(args, "since"),
+        opt_str(args, "before"),
+        limit,
+    );
+    get_text(client, &path).await
+}
+
 async fn send_tool(client: &ApiClient, args: &Value) -> Result<String, String> {
     let class = args
         .get("class")
         .and_then(|c| c.as_str())
         .ok_or_else(|| "missing class".to_string())?
         .to_string();
-    let recipient = args.get("recipient").and_then(|r| r.as_str()).map(String::from);
-    let channel = args.get("channel").and_then(|c| c.as_str()).map(String::from);
+    let channel = args
+        .get("channel")
+        .and_then(|c| c.as_str())
+        .ok_or_else(|| "missing channel".to_string())?
+        .to_string();
+    let recipients = parse_recipients(args)?;
     let body = args
         .get("body")
         .and_then(|b| b.as_str())
@@ -241,8 +300,18 @@ async fn send_tool(client: &ApiClient, args: &Value) -> Result<String, String> {
         .to_string();
     let payload = args.get("payload").cloned().filter(|v| !v.is_null());
     let silent = args.get("silent").and_then(|s| s.as_bool()).unwrap_or(false);
+    let from_session = opt_str(args, "from_session").map(String::from);
 
-    let req = SendRequest::new(class, recipient, channel, body, payload, silent, None, None);
+    validate_send(&class, &recipients, payload.as_ref()).map_err(|e| e.to_string())?;
+    let req = SendRequest::new(
+        class,
+        channel,
+        recipients,
+        body,
+        payload,
+        silent,
+        from_session,
+    );
     let body = req.as_value().map_err(|e| e.to_string())?;
     post_text(client, "/api/messages", body).await
 }
@@ -307,5 +376,39 @@ mod tests {
             .expect("mesh_spawn required must be an array");
         let required: Vec<&str> = required.iter().filter_map(|r| r.as_str()).collect();
         assert_eq!(required, ["name", "task", "directory"]);
+    }
+
+    #[test]
+    fn send_schema_uses_channel_class_and_recipients_array() {
+        let defs = tool_definitions();
+        let send = defs.iter().find(|t| t.name == "mesh_send").unwrap();
+        let required: Vec<&str> = send.input_schema["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|r| r.as_str())
+            .collect();
+        assert_eq!(required, ["class", "channel", "body"]);
+        let classes: Vec<&str> = send.input_schema["properties"]["class"]["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert_eq!(classes, ["dm", "broadcast", "notification"]);
+        let props = send.input_schema["properties"].as_object().unwrap();
+        assert!(props.contains_key("recipients"));
+        assert!(!props.contains_key("recipient"));
+        assert!(props.contains_key("from_session"));
+    }
+
+    #[test]
+    fn feed_schema_has_filters_and_pagination() {
+        let defs = tool_definitions();
+        let feed = defs.iter().find(|t| t.name == "mesh_feed").unwrap();
+        let props = feed.input_schema["properties"].as_object().unwrap();
+        for key in ["channel", "class", "since", "before", "limit"] {
+            assert!(props.contains_key(key), "missing {key}");
+        }
     }
 }

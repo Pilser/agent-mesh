@@ -17,7 +17,7 @@ use mesh_store::MeshStore;
 
 use crate::auth::Caller;
 use crate::respond::HttpResponse;
-use crate::state::{AppState, OPERATOR_AGENT_ID};
+use crate::state::AppState;
 
 pub async fn handle(state: Arc<AppState>, caller: &Caller) -> HttpResponse {
     let mut rx = state.broadcast.subscribe();
@@ -51,50 +51,44 @@ pub async fn handle(state: Arc<AppState>, caller: &Caller) -> HttpResponse {
         .unwrap_or_else(|_| crate::respond::internal())
 }
 
-/// Pure SSE filter decision, unit-testable without a live socket.
+/// Pure SSE filter decision, unit-testable without a live socket. `subscribed`
+/// carries the subscriber id set for `env.channel`.
 ///
-/// - `dm`: to the caller, or to the operator when the caller *is* the operator.
-/// - `channel`: the caller must be subscribed to the channel (`subscribed`
-///   carries the subscriber id set for that channel).
-/// - `broadcast`/`notification`: always visible.
+/// - Operator sees every message (UI).
+/// - Agent caller must be an active subscriber of `env.channel`; `dm` then
+///   requires caller to be sender or a recipient, while `broadcast` and
+///   `notification` are visible to every channel member.
 pub fn sse_matches_pure(
     env: &Envelope,
     caller: &Caller,
     subscribed: Option<&HashSet<AgentId>>,
 ) -> bool {
+    if caller.is_operator {
+        return true;
+    }
+    let member = subscribed
+        .map(|s| s.contains(&caller.agent_id))
+        .unwrap_or(false);
+    if !member {
+        return false;
+    }
     match env.class {
         MessageClass::Dm => {
-            if env.recipient.as_ref() == Some(&caller.agent_id) {
-                return true;
-            }
-            if caller.is_operator {
-                return env
-                    .recipient
-                    .as_ref()
-                    .map(|r| r.as_str() == OPERATOR_AGENT_ID)
-                    .unwrap_or(false);
-            }
-            false
+            env.sender.agent_id == caller.agent_id || env.recipients.contains(&caller.agent_id)
         }
-        MessageClass::Channel => subscribed
-            .map(|s| s.contains(&caller.agent_id))
-            .unwrap_or(false),
         MessageClass::Broadcast | MessageClass::Notification => true,
     }
 }
 
-/// The async wrapper that computes the subscriber set for a channel message.
+/// The async wrapper that computes the subscriber set for `env.channel`.
 async fn sse_matches(env: &Envelope, caller: &Caller, store: &MeshStore) -> bool {
-    if env.class != MessageClass::Channel {
-        return sse_matches_pure(env, caller, None);
+    if caller.is_operator {
+        return true;
     }
-    let Some(slug) = &env.channel else {
+    let Ok(Some(ch)) = store.channel_by_slug(&env.channel).await else {
         return false;
     };
-    let Ok(Some(ch)) = store.channel_by_slug(slug).await else {
-        return false;
-    };
-    let Ok(subs) = store.subscribers(&ch.id.as_str()).await else {
+    let Ok(subs) = store.subscribers(ch.id.as_str()).await else {
         return false;
     };
     let set: HashSet<AgentId> = subs.into_iter().collect();
@@ -132,6 +126,7 @@ impl Body for SseBody {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::OPERATOR_AGENT_ID;
     use chrono::Utc;
     use mesh_domain::{MsgId, NodeId, Sender};
 
@@ -144,12 +139,12 @@ mod tests {
         }
     }
 
-    fn env(class: MessageClass, recipient: Option<&str>, channel: Option<&str>) -> Envelope {
+    fn env(class: MessageClass, recipients: Vec<&str>, channel: &str) -> Envelope {
         Envelope {
             id: MsgId::mint(),
             class,
-            channel: channel.map(str::to_owned),
-            recipient: recipient.map(AgentId::new),
+            channel: channel.to_owned(),
+            recipients: recipients.into_iter().map(AgentId::new).collect(),
             sender: Sender {
                 agent_id: AgentId::new("a"),
                 agent_key: "a@repo".into(),
@@ -164,38 +159,69 @@ mod tests {
     }
 
     #[test]
-    fn dm_goes_to_recipient_only() {
-        let c = caller("bob", false);
-        assert!(sse_matches_pure(&env(MessageClass::Dm, Some("bob"), None), &c, None));
-        assert!(!sse_matches_pure(&env(MessageClass::Dm, Some("alice"), None), &c, None));
-    }
-
-    // invariant: operator replies are seen only by the operator (UI).
-    #[test]
-    fn operator_replies_go_to_operator_only() {
-        let op = caller(OPERATOR_AGENT_ID, true);
-        let agent = caller("bob", false);
-        let reply = env(MessageClass::Dm, Some(OPERATOR_AGENT_ID), Some("chan"));
-        assert!(sse_matches_pure(&reply, &op, None));
-        assert!(!sse_matches_pure(&reply, &agent, None));
-    }
-
-    #[test]
-    fn channel_requires_subscription() {
+    fn dm_goes_to_sender_and_recipient_only_when_member() {
         let c = caller("bob", false);
         let mut subs = HashSet::new();
         subs.insert(AgentId::new("bob"));
-        let msg = env(MessageClass::Channel, None, Some("shop"));
+        assert!(sse_matches_pure(
+            &env(MessageClass::Dm, vec!["bob"], "chan"),
+            &c,
+            Some(&subs)
+        ));
+        let mut only_alice = HashSet::new();
+        only_alice.insert(AgentId::new("alice"));
+        assert!(!sse_matches_pure(
+            &env(MessageClass::Dm, vec!["alice"], "chan"),
+            &c,
+            Some(&only_alice)
+        ));
+        // Membership is required even for the recipient.
+        assert!(!sse_matches_pure(
+            &env(MessageClass::Dm, vec!["bob"], "chan"),
+            &c,
+            Some(&only_alice)
+        ));
+    }
+
+    // invariant: operator sees every message (UI).
+    #[test]
+    fn operator_sees_everything() {
+        let op = caller(OPERATOR_AGENT_ID, true);
+        let agent = caller("bob", false);
+        let mut subs = HashSet::new();
+        subs.insert(AgentId::new("alice"));
+        let reply = env(MessageClass::Dm, vec![OPERATOR_AGENT_ID], "chan");
+        assert!(sse_matches_pure(&reply, &op, None));
+        assert!(!sse_matches_pure(&reply, &agent, Some(&subs)));
+    }
+
+    #[test]
+    fn channel_scoped_classes_require_subscription() {
+        let c = caller("bob", false);
+        let mut subs = HashSet::new();
+        subs.insert(AgentId::new("bob"));
+        let msg = env(MessageClass::Broadcast, vec![], "shop");
         assert!(sse_matches_pure(&msg, &c, Some(&subs)));
         let mut other = HashSet::new();
         other.insert(AgentId::new("alice"));
         assert!(!sse_matches_pure(&msg, &c, Some(&other)));
+        assert!(!sse_matches_pure(&msg, &c, None));
     }
 
     #[test]
-    fn broadcast_and_notification_always_visible() {
+    fn broadcast_and_notification_visible_to_members() {
         let c = caller("bob", false);
-        assert!(sse_matches_pure(&env(MessageClass::Broadcast, None, None), &c, None));
-        assert!(sse_matches_pure(&env(MessageClass::Notification, None, None), &c, None));
+        let mut subs = HashSet::new();
+        subs.insert(AgentId::new("bob"));
+        assert!(sse_matches_pure(
+            &env(MessageClass::Broadcast, vec![], "chan"),
+            &c,
+            Some(&subs)
+        ));
+        assert!(sse_matches_pure(
+            &env(MessageClass::Notification, vec![], "chan"),
+            &c,
+            Some(&subs)
+        ));
     }
 }

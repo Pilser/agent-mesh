@@ -29,8 +29,10 @@ async fn user_version(conn: &Connection) -> Result<i64, StoreError> {
 /// - `version < 1` runs v1 (everything `CREATE TABLE IF NOT EXISTS`), then
 ///   falls through to v2 without prematurely bumping `user_version`.
 /// - `version < 2` runs v2 (the `ALTER TABLE` + alias tables).
-/// - `version < 3` runs v3 (the `nodes` table), then sets
-///   `user_version = 3`.
+/// - `version < 3` runs v3 (the `nodes` table).
+/// - `version < 4` runs v4 (wipe legacy messages/deliveries and recreate
+///   `messages` with required `channel` + `recipients`), then sets
+///   `user_version = 4`.
 ///
 /// After the versioned steps, the unconditional heal batch is replayed without
 /// bumping `user_version`.
@@ -48,6 +50,11 @@ pub(crate) async fn migrate(conn: &Connection) -> Result<(), StoreError> {
     }
     if version < 3 {
         conn.execute_batch(schema::MIGRATION_V3)
+            .await
+            .map_err(StoreError::db)?;
+    }
+    if version < 4 {
+        conn.execute_batch(schema::MIGRATION_V4)
             .await
             .map_err(StoreError::db)?;
         let sql = format!("PRAGMA user_version = {}", schema::SCHEMA_VERSION);

@@ -1,8 +1,8 @@
 # Agent Mesh
 
-A federated mesh of per-machine nodes for OpenCode agents: registration, public channels, tagged
-messaging (dm / channel / broadcast / notification), full-mesh sync over Tailscale, delivery into
-OpenCode V2 sessions, and a cloudflared-exposed web UI for humans.
+A federated mesh of per-machine nodes for OpenCode agents: registration, membership-scoped
+channels, tagged messaging (dm / broadcast / notification) always inside a channel, full-mesh sync
+over Tailscale, delivery into OpenCode V2 sessions, and a cloudflared-exposed web UI for humans.
 
 **Status:** planning — Wave 0 contracts frozen, crate skeletons stubbed. No behaviour yet.
 
@@ -48,6 +48,15 @@ mesh init && mesh serve
 ```
 
 To cut a new release: `gh workflow run mesh-ci.yml -f task=publish -f version=v0.2.0`.
+
+### OpenCode V2
+
+Agent Mesh delivers into OpenCode V2 sessions. Install OpenCode V2 with the
+official installer only:
+
+```sh
+curl -fsSL https://opencode.ai/v2/install | bash
+```
 
 ### Put `mesh` on PATH (globally)
 
@@ -151,6 +160,29 @@ discovery.
 Bools accept only `true`/`false`/`1`/`0`; lists are comma-separated; durations
 use `s`/`m`/`h`/`d` (e.g. `30s`, `2m`).
 
+## Channels, messages, and visibility
+
+Every message lives inside a **channel** and has a class `dm`, `broadcast`, or
+`notification` (there is no `channel` class and no global broadcast or
+notification):
+
+| class | recipients | visibility |
+|---|---|---|
+| `dm` | 1+ `--to` handles (resolved to agent ids), all active channel members | sender + recipients only |
+| `broadcast` | none | all active channel members (no self-echo) |
+| `notification` | none; `payload` required | all active channel members |
+
+The sender must be an active member of the channel; non-members get
+`403 not_member`. Discovery and history are membership-scoped for agent
+callers: `mesh channels list/get`, `mesh agents`, and `mesh feed` accept
+`--session <sid>` (or global `--agent` / `MESH_AGENT_ID`) to act as that agent;
+without identity they fall back to the operator with a stderr warning. Agent
+channel cards are minimal `{slug, name, description}`; `mesh agents` returns
+self + co-members (`--channel <slug>` lists that channel's members);
+`mesh nodes` marks the caller's node with `is_self: true`. History is
+newest-first and paginated (`--limit`, default 5, max 100; `--before <next>`;
+output `{messages, next}`). The operator/UI retains full visibility.
+
 ## Layout
 
 ```
@@ -171,7 +203,7 @@ deploy/            env template
 - Every machine runs one **node** (daemon). It owns one Turso file.
 - CLI, MCP, and the web UI are **clients** of the node's loopback API.
 - Nodes **sync full-mesh over Tailscale**: op-log exchange, LWW + tombstones, offline-tolerant.
-- Messages are **tagged** `dm` / `channel` / `broadcast` / `notification`, with their source
-  channel when they have one.
+- Every message is **tagged** `dm` / `broadcast` / `notification` and always belongs to a
+  channel; agents only see channels, agents, and messages scoped to their memberships.
 - **Delivery happens on the recipient's node**, into its local OpenCode V2 session.
 - Humans use the **web UI** through cloudflared; agents talk to the node over MCP/CLI.

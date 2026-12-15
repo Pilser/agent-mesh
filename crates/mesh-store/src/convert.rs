@@ -51,7 +51,6 @@ pub(crate) fn opt_json(v: Option<&serde_json::Value>) -> Value {
 pub(crate) fn class(c: MessageClass) -> Value {
     txt(match c {
         MessageClass::Dm => "dm",
-        MessageClass::Channel => "channel",
         MessageClass::Broadcast => "broadcast",
         MessageClass::Notification => "notification",
     })
@@ -138,7 +137,6 @@ pub(crate) fn op_id(v: &Value) -> Result<OpId, StoreError> {
 pub(crate) fn message_class(v: &Value) -> Result<MessageClass, StoreError> {
     match text(v)?.as_str() {
         "dm" => Ok(MessageClass::Dm),
-        "channel" => Ok(MessageClass::Channel),
         "broadcast" => Ok(MessageClass::Broadcast),
         "notification" => Ok(MessageClass::Notification),
         other => Err(StoreError::Decode(format!("unknown message class: {other}"))),
@@ -207,15 +205,18 @@ pub(crate) fn subscription_agent(row: &Row) -> Result<AgentId, StoreError> {
     agent_id(&row.get_value(0).map_err(StoreError::db)?)
 }
 
+pub(crate) fn recipients(v: &Value) -> Result<Vec<AgentId>, StoreError> {
+    let raw = text(v)?;
+    serde_json::from_str::<Vec<AgentId>>(&raw)
+        .map_err(|e| StoreError::Decode(format!("bad recipients JSON {raw:?}: {e}")))
+}
+
 pub(crate) fn envelope(row: &Row) -> Result<Envelope, StoreError> {
     Ok(Envelope {
         id: msg_id(&row.get_value(0).map_err(StoreError::db)?)?,
         class: message_class(&row.get_value(1).map_err(StoreError::db)?)?,
-        channel: opt_text(&row.get_value(2).map_err(StoreError::db)?)?,
-        recipient: match opt_text(&row.get_value(3).map_err(StoreError::db)?)? {
-            Some(s) => Some(AgentId::new(s)),
-            None => None,
-        },
+        channel: text(&row.get_value(2).map_err(StoreError::db)?)?,
+        recipients: recipients(&row.get_value(3).map_err(StoreError::db)?)?,
         sender: serde_json::from_str::<Sender>(&text(
             &row.get_value(4).map_err(StoreError::db)?,
         )?)?,

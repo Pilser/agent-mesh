@@ -3,10 +3,12 @@
 //!
 //! Bootstrap visibility: after `start_prompt` reports `Started`, a detached
 //! watcher polls the session outcome for up to 10 minutes and sends the
-//! creator an audit notification if the first turn ends `failed` or
-//! `interrupted` (the headless run's own output is discarded, so without
-//! this a dead first turn — e.g. a provider 429 — is silent). The spawn
-//! response is unchanged; the watcher is async best-effort.
+//! creator an audit DM if the first turn ends `failed` or `interrupted` (the
+//! headless run's own output is discarded, so without this a dead first turn —
+//! e.g. a provider 429 — is silent). Audits are channel-scoped DMs (WP-M12):
+//! the birth channel when both agents are members, else a shared channel; if
+//! none exists the audit is skipped and logged. The spawn response is
+//! unchanged; the watcher is async best-effort.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,6 +23,7 @@ use super::{
     outcome_error, parse_model_ref, spawn_requester_allowed, validate_directory,
     validate_spawn_fields, CreatorRef, SpawnBody,
 };
+use super::audit::{notify_bootstrap_failure, pick_audit_channel};
 use crate::respond::{self, HttpResponse};
 use crate::routes::nodes::display_name;
 use crate::state::AppState;
@@ -43,10 +46,10 @@ pub(super) fn bootstrap_prompt(
     };
     let intro = match channel {
         Some(slug) => format!(
-            "then introduce yourself in #{slug} via `mesh send --class channel --channel {slug} --from-session {session_id}`"
+            "then introduce yourself in #{slug} via `mesh send --class broadcast --channel {slug} --from-session {session_id}`"
         ),
         None => format!(
-            "then introduce yourself to your creator via `mesh send --class dm --to {by} --from-session {session_id}`"
+            "then introduce yourself to your creator via `mesh send --class dm --channel <shared-channel> --to {by} --from-session {session_id}`"
         ),
     };
     format!(
@@ -243,45 +246,63 @@ pub(super) async fn execute_spawn(
 
     // Audit DM to the creator (skipped for the operator, who has no agent).
     // Best-effort: the spawn itself already succeeded, so an audit insert
-    // failure is logged and does not turn the response into a 500.
+    // failure is logged and does not turn the response into a 500. WP-M12:
+    // channel-scoped DM only, skipped when no shared channel exists.
     if let Some(creator_id) = &creator.agent_id {
-        let env = Envelope {
-            id: MsgId::mint(),
-            class: MessageClass::Notification,
-            channel: None,
-            recipient: Some(creator_id.clone()),
-            sender: Sender {
-                agent_id: profile.agent_id.clone(),
-                agent_key: profile.agent_key.clone(),
-                node_id: profile.node_id.clone(),
-            },
-            body: format!(
-                "@{} spawned on {} (session {})",
-                profile.username, node_display, session_id
-            ),
-            payload: Some(serde_json::json!({
-                "event": "spawn",
-                "agent_id": profile.agent_id.as_str(),
-                "username": profile.username,
-                "session_id": session_id,
-                "node_id": local.as_str(),
-                "channel": body.channel,
-                "by": by,
-            })),
-            silent: true,
-            created_at: Utc::now(),
-            origin_node: local.clone(),
+        let sender = Sender {
+            agent_id: profile.agent_id.clone(),
+            agent_key: profile.agent_key.clone(),
+            node_id: profile.node_id.clone(),
         };
-        match state.store.insert_local_message(&env).await {
-            Ok(_) => {
-                if creator.node_id == local {
-                    if let Err(e) = state.store.enqueue_delivery(&env.id, creator_id).await {
-                        tracing::warn!(err=%e, "spawn: audit notification enqueue failed");
+        match pick_audit_channel(
+            state,
+            &profile.agent_id,
+            creator_id,
+            body.channel.as_deref(),
+        )
+        .await
+        {
+            Some(channel) => {
+                let env = Envelope {
+                    id: MsgId::mint(),
+                    class: MessageClass::Dm,
+                    channel,
+                    recipients: vec![creator_id.clone()],
+                    sender,
+                    body: format!(
+                        "@{} spawned on {} (session {})",
+                        profile.username, node_display, session_id
+                    ),
+                    payload: Some(serde_json::json!({
+                        "event": "spawn",
+                        "agent_id": profile.agent_id.as_str(),
+                        "username": profile.username,
+                        "session_id": session_id,
+                        "node_id": local.as_str(),
+                        "channel": body.channel,
+                        "by": by,
+                    })),
+                    silent: true,
+                    created_at: Utc::now(),
+                    origin_node: local.clone(),
+                };
+                match state.store.insert_local_message(&env).await {
+                    Ok(_) => {
+                        if creator.node_id == local {
+                            if let Err(e) = state.store.enqueue_delivery(&env.id, creator_id).await {
+                                tracing::warn!(err=%e, "spawn: audit DM enqueue failed");
+                            }
+                        }
+                        let _ = state.broadcast.send(env);
                     }
+                    Err(e) => tracing::warn!(err=%e, "spawn: audit DM insert failed"),
                 }
-                let _ = state.broadcast.send(env);
             }
-            Err(e) => tracing::warn!(err=%e, "spawn: audit notification insert failed"),
+            None => tracing::warn!(
+                agent = %profile.agent_id,
+                creator = %creator_id,
+                "spawn: audit DM skipped: no shared channel"
+            ),
         }
     }
     // Push profile + subscription + audit ops to peers promptly.
@@ -325,7 +346,7 @@ fn bootstrap_verdict(outcome: Option<&str>) -> BootstrapVerdict {
 
 /// Detached watcher for a started bootstrap run: poll `session_outcome`
 /// every 5s up to 10 minutes. `succeeded` ends silently (info log);
-/// `failed`/`interrupted` sends the creator an audit notification; timeout
+/// `failed`/`interrupted` sends the creator an audit DM; timeout
 /// ends silently (debug log). Best-effort throughout: never panics, never
 /// affects the spawn response. Skipped entirely for an operator creator
 /// (`creator.agent_id` is `None`) — the caller checks, and this re-checks.
@@ -374,61 +395,6 @@ fn spawn_bootstrap_watcher(
             }
         }
     });
-}
-
-/// The creator notification for a failed/interrupted bootstrap turn:
-/// a silent `Notification` from the spawned agent, inserted locally and
-/// enqueued for delivery only when the creator is on this node (mirrors the
-/// spawn audit DM). Best-effort: logged, never propagated.
-#[allow(clippy::too_many_arguments)]
-async fn notify_bootstrap_failure(
-    state: &Arc<AppState>,
-    creator_id: &mesh_domain::AgentId,
-    creator_node: mesh_domain::NodeId,
-    spawned: &Sender,
-    username: &str,
-    session_id: &str,
-    channel: &Option<String>,
-    outcome: &str,
-) {
-    let local = state.store.node_id();
-    let env = Envelope {
-        id: MsgId::mint(),
-        class: MessageClass::Notification,
-        channel: None,
-        recipient: Some(creator_id.clone()),
-        sender: spawned.clone(),
-        body: format!(
-            "bootstrap for @{username} ({session_id}) ended with outcome '{outcome}' — \
-             the agent was created and registered but its first turn did not complete \
-             (check model/quota/provider on that node). Spawn audit only; the agent \
-             remains available for wake/send once its model works."
-        ),
-        payload: Some(serde_json::json!({
-            "event": "spawn_bootstrap_outcome",
-            "outcome": outcome,
-            "agent_id": spawned.agent_id.as_str(),
-            "session_id": session_id,
-            "channel": channel,
-        })),
-        silent: true,
-        created_at: Utc::now(),
-        origin_node: local.clone(),
-    };
-    match state.store.insert_local_message(&env).await {
-        Ok(_) => {
-            if creator_node == local {
-                if let Err(e) = state.store.enqueue_delivery(&env.id, creator_id).await {
-                    tracing::warn!(err=%e, session=%session_id, "spawn bootstrap: outcome notification enqueue failed");
-                }
-            }
-            state.syncer.notify_local_write();
-            let _ = state.broadcast.send(env);
-        }
-        Err(e) => {
-            tracing::warn!(err=%e, session=%session_id, "spawn bootstrap: outcome notification insert failed")
-        }
-    }
 }
 
 /// SP-4 cleanup: delete the just-created session, best-effort and logged.

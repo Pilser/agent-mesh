@@ -2,6 +2,7 @@
 //! fronts. `serve` owns the process and the DB; the CLI and MCP modes are HTTP
 //! clients of the local API and never open the DB (C-2).
 
+mod args;
 mod bootstrap;
 mod client;
 mod cli;
@@ -16,233 +17,14 @@ mod cr002_tests;
 #[cfg(test)]
 mod main_tests;
 
+pub use args::{Cli, Command};
+use args::{ChannelsCmd, NodeCmd, PeersCmd};
+
 use std::time::Duration;
 
-use clap::{Parser, Subcommand};
+use clap::Parser;
 
 use crate::client::{default_agent, default_api, default_token, ApiClient};
-
-/// Agent Mesh control plane.
-#[derive(Parser)]
-#[command(
-    name = "mesh",
-    version,
-    about = "Agent Mesh control plane.",
-    long_about = "The mesh connects OpenCode agents across machines. Agents register themselves under a session id, claim a unique username, and exchange tagged messages (dm, channel, broadcast, notification). Messages are replicated to every node and delivered on the recipient's node. This binary is the CLI front-end for a node's local API.",
-    after_help = "EXAMPLES:\n  mesh serve\n  mesh register --session ses_abc123 --name planner\n  mesh send --from-session ses_abc123 --to planner-3f2a --class dm --body hi\n  mesh whoami --session ses_abc123"
-)]
-struct Cli {
-    /// Local API base URL (default: MESH_LOCAL_BIND).
-    #[arg(long, global = true)]
-    api: Option<String>,
-    /// UI token; sent as a Bearer (default: MESH_UI_TOKEN).
-    #[arg(long, global = true)]
-    token: Option<String>,
-    /// Acting agent id (default: MESH_AGENT_ID). Sent as X-Agent-Id so writes
-    /// are attributed to that registered agent, not the operator.
-    #[arg(long, global = true)]
-    agent: Option<String>,
-    #[command(subcommand)]
-    cmd: Command,
-}
-
-#[derive(Debug, Subcommand)]
-enum Command {
-    /// Create the data dir, identity, and empty DB (bootstrap; no server).
-    #[command(long_about = "Bootstrap a node: create the data dir, node identity, and empty database.\nRequires no arguments; opens the DB once (the only allowed pre-serve open).\n\nExample:\n  mesh init")]
-    Init,
-    /// Boot the node daemon.
-    #[command(long_about = "Boot the node daemon: serve the local API, peer sync, and SSE stream.\nOptional: --tick sets the sync-loop interval in seconds (default 15).\n\nExample:\n  mesh serve")]
-    Serve {
-        /// Sync loop tick in seconds.
-        #[arg(long, default_value_t = 15)]
-        tick: u64,
-    },
-    /// Health + sync status.
-    #[command(long_about = "Print node health and peer sync status.\nNo required arguments; read-only.\n\nExample:\n  mesh status")]
-    Status,
-    /// Peer table.
-    #[command(long_about = "List, add, or remove peers.\nSubcommands: list (default), add <node_id> <addr>, remove <id>.\n\nExamples:\n  mesh peers list\n  mesh peers add n1 http://10.0.0.2:4098")]
-    Peers {
-        #[command(subcommand)]
-        cmd: Option<PeersCmd>,
-    },
-    /// Local node profile (WP-M09).
-    #[command(long_about = "Print the local node's profile (GET /api/node), or update it.\nSubcommands: update [--name X] [--description Y] [--from-session Z].\nAbsent fields are unchanged; empty string is allowed.\n\nExample:\n  mesh node update --name 'dev box' --description 'bench'")]
-    Node {
-        #[command(subcommand)]
-        cmd: Option<NodeCmd>,
-    },
-    /// All known node profiles (WP-M09).
-    #[command(long_about = "List every known node profile with peer addr/enabled where known (GET /api/nodes).\nRead-only.\n\nExample:\n  mesh nodes")]
-    Nodes,
-    /// Registered agents.
-    #[command(long_about = "List registered agents.\nOptional: --channel <slug> filters to subscribers of a channel.\nRead-only.\n\nExample:\n  mesh agents")]
-    Agents {
-        #[arg(long)]
-        channel: Option<String>,
-    },
-    /// Channels.
-    #[command(long_about = "List, create, or subscribe to channels.\nSubcommands: list (default), create <slug> --description <d>, subscribe <slug> [--session <sid>], unsubscribe <slug> [--session <sid>].\nIdentity: --session proves the caller; otherwise the global --agent /\nMESH_AGENT_ID applies, else the subscription is recorded for the operator\n(with a warning).\n\nExamples:\n  mesh channels create shop --description 'a shop'\n  mesh channels subscribe shop --session ses_abc123")]
-    Channels {
-        #[command(subcommand)]
-        cmd: Option<ChannelsCmd>,
-    },
-    /// Send a message.
-    #[command(long_about = "Send a message (dm, channel, broadcast, notification).\nRequired: --class, --body. Identity: --from-session <sid> proves the sender;\n--to addresses the recipient (username, agent_id, session id, or 'all' for\nbroadcast/notification only).\n\nExample:\n  mesh send --from-session ses_abc123 --to planner-3f2a --class dm --body hi")]
-    Send {
-        #[arg(long, value_name = "CLASS", help = "Message class: dm | channel | broadcast | notification.")]
-        class: String,
-        #[arg(long, value_name = "TARGET", help = "Recipient: username, session id, agent_id, or 'all' (broadcast/notification only).")]
-        to: Option<String>,
-        #[arg(long, value_name = "SID", help = "Your OpenCode session id; proves the sender ($OPENCODE_SESSION_ID).")]
-        from_session: Option<String>,
-        #[arg(long, value_name = "SLUG", help = "Channel slug; required for --class channel, optional as a source tag.")]
-        channel: Option<String>,
-        #[arg(long, value_name = "TEXT", help = "Message body (verbatim, max 256 KiB).")]
-        body: String,
-        #[arg(long, value_name = "JSON", help = "Structured JSON payload; required for --class notification.")]
-        payload: Option<String>,
-        #[arg(long, help = "Store without waking the recipient (delivery=queue).")]
-        silent: bool,
-    },
-    /// Start a headless run in a target session (node-policy-gated).
-    #[command(long_about = "Request the mesh to start a headless run in the target session.\nNode policy decides whether the wake is allowed (MESH_WAKE_ENABLED, allow-list,\nclasses, max_concurrent, cooldown); this only requests it. The target is a\nusername or session id. --from-session <sid> proves the caller.\nPrints {started, reason}.\n\nExample:\n  mesh wake ses_target --from-session ses_src --class dm")]
-    Wake {
-        /// Target: username or session id.
-        target: String,
-        #[arg(long, value_name = "SID", help = "Your OpenCode session id; proves the caller ($OPENCODE_SESSION_ID).")]
-        from_session: Option<String>,
-        #[arg(long, value_name = "CLASS", help = "Wake class; must be allowed by MESH_WAKE_CLASSES (default dm).")]
-        class: Option<String>,
-        #[arg(long, value_name = "TEXT", help = "Task handed to the headless run. Without it the run has nothing to do.")]
-        prompt: Option<String>,
-    },
-    /// Interrupt a target session (kills an in-flight tool).
-    #[command(long_about = "Ask the mesh to interrupt the target session: kills an in-flight tool if\none is running (I-1). The interrupt is a mesh event and is auditable. Node\npolicy applies (MESH_INTERRUPT_ONLY_FROM, MESH_INTERRUPT_REQUIRE_REASON); if a\nreason is required and missing, the server refuses and that error is surfaced.\nPrints {interrupted}.\n\nExample:\n  mesh interrupt ses_target --from-session ses_src --reason \"stuck in migration\"")]
-    Interrupt {
-        /// Target: username or session id.
-        target: String,
-        #[arg(long, value_name = "SID", help = "Your OpenCode session id; proves the caller ($OPENCODE_SESSION_ID).")]
-        from_session: Option<String>,
-        #[arg(long, value_name = "TEXT", help = "Optional reason; required when MESH_INTERRUPT_REQUIRE_REASON is set (server refuses otherwise).")]
-        reason: Option<String>,
-    },
-    /// Create a new agent on a node (node-policy-gated, WP-M10).
-    #[command(long_about = "Request creation of a new top-level agent session on the target node.\nRequired: --from-session <sid>, --name, --task, --directory (absolute path on the target node).\nOptional: --channel <slug>, --node <id|name>, --agent <persona>, --model <provider/model>.\nNode policy decides (MESH_SPAWN_*); omitted --node means the creator's node.\nPrints {agent_id, username, session_id, node_id, started}, or {started:false, reason} when no slot is free.\n\nExample:\n  mesh spawn --from-session ses_src --name reviewer --task 'review the api' --directory /data/workspace/api --channel general")]
-    Spawn {
-        #[arg(long, required = true, value_name = "SID", help = "Your OpenCode session id; proves the creator ($OPENCODE_SESSION_ID).")]
-        from_session: String,
-        #[arg(long, required = true, value_name = "NAME", help = "Display name for the new agent; used to derive its username.")]
-        name: String,
-        #[arg(long, required = true, value_name = "TEXT", help = "What the new agent does; handed to it in its bootstrap prompt.")]
-        task: String,
-        #[arg(long, required = true, value_name = "DIR", help = "Absolute working directory on the target node.")]
-        directory: String,
-        #[arg(long, value_name = "SLUG", help = "Birth channel the new agent is pre-subscribed to.")]
-        channel: Option<String>,
-        #[arg(long, value_name = "NODE", help = "Target node id or name (default: the creator's node).")]
-        node: Option<String>,
-        #[arg(long, value_name = "AGENT", help = "OpenCode persona for the new session (e.g. build, plan).")]
-        agent: Option<String>,
-        #[arg(long, value_name = "MODEL", help = "Model id this agent runs (provider/model).")]
-        model: Option<String>,
-    },
-    /// Register an agent under a session id.
-    #[command(long_about = "Register (or upsert) an agent under a session id.\nRequired: --session <sid>. Optional: --name (default \"agent\"), --description,\n--repo, --directory, --model.\nPrints {agent_id, username, agent_key}.\n\nExample:\n  mesh register --session ses_abc123 --name planner --description 'planning agent'")]
-    Register {
-        #[arg(long, value_name = "SID", help = "Your OpenCode session id ($OPENCODE_SESSION_ID).")]
-        session: String,
-        #[arg(long, default_value = "agent", help = "Display name; used to derive your username.")]
-        name: String,
-        #[arg(long, value_name = "TEXT", help = "What this agent does.")]
-        description: Option<String>,
-        #[arg(long, value_name = "REPO", help = "Repository name; defaults to the cwd basename.")]
-        repo: Option<String>,
-        #[arg(long, value_name = "DIR", help = "Working directory; defaults to the cwd.")]
-        directory: Option<String>,
-        #[arg(long, value_name = "MODEL", help = "Model id this agent runs.")]
-        model: Option<String>,
-    },
-    /// Rename the current agent.
-    #[command(long_about = "Set a new username for an agent; the old username becomes a retired alias.\nIdentity: --session <sid> (preferred) or the global --agent <id> /\nMESH_AGENT_ID.\n\nExample:\n  mesh rename --session ses_abc123 new-name")]
-    Rename {
-        username: String,
-        #[arg(long)]
-        session: Option<String>,
-    },
-    /// Print the caller's identity.
-    #[command(long_about = "Resolve and print the identity for a session id.\nOptional: --session <sid>; when omitted, resolves the operator (UI) identity.\nPrints {agent_id, username, agent_key}.\n\nExample:\n  mesh whoami --session ses_abc123")]
-    Whoami {
-        #[arg(long)]
-        session: Option<String>,
-    },
-    /// Recent messages.
-    #[command(long_about = "Print recent messages; optional --channel filter.\nRead-only.\n\nExample:\n  mesh feed")]
-    Feed {
-        #[arg(long)]
-        channel: Option<String>,
-    },
-    /// Resolve a handle to an agent.
-    #[command(long_about = "Resolve a handle (agent_id, username, or session id) to an agent.\nPrints {agent_id, kind}.\n\nExample:\n  mesh resolve planner-3f2a")]
-    Resolve {
-        handle: String,
-    },
-    /// Sync the global agent-mesh skill from GitHub (WP-M11).
-    Skill {
-        #[command(subcommand)]
-        cmd: skill_sync::SkillCmd,
-    },
-    /// Stdio MCP server.
-    #[command(long_about = "Run as a stdio MCP server for OpenCode agents.\nReads JSON-RPC on stdin, writes responses on stdout.\n\nExample:\n  mesh mcp")]
-    Mcp,
-}
-
-#[derive(Subcommand, Debug)]
-enum PeersCmd {
-    List,
-    Add {
-        node_id: String,
-        addr: String,
-    },
-    Remove {
-        id: String,
-    },
-}
-
-#[derive(Subcommand, Debug)]
-enum NodeCmd {
-    /// Update the local node's name and/or description.
-    #[command(long_about = "Update the local node's profile (POST /api/node).\nOptional: --name <TEXT>, --description <TEXT> (absent = unchanged, empty allowed), --from-session <sid> proves a local agent caller.\nAny agent hosted on this node, or the operator, may update.\nPrints the updated profile.\n\nExample:\n  mesh node update --name 'dev box' --description 'bench' --from-session ses_src")]
-    Update {
-        #[arg(long, value_name = "TEXT", help = "New node name (empty allowed).")]
-        name: Option<String>,
-        #[arg(long, value_name = "TEXT", help = "New node description (empty allowed).")]
-        description: Option<String>,
-        #[arg(long, value_name = "SID", help = "Your OpenCode session id; proves a local agent caller ($OPENCODE_SESSION_ID).")]
-        from_session: Option<String>,
-    },
-}
-
-#[derive(Subcommand, Debug)]
-enum ChannelsCmd {
-    List,
-    Create {
-        slug: String,
-        #[arg(long)]
-        description: String,
-    },
-    Subscribe {
-        slug: String,
-        #[arg(long, value_name = "SID", help = "Your OpenCode session id; proves the caller ($OPENCODE_SESSION_ID).")]
-        session: Option<String>,
-    },
-    Unsubscribe {
-        slug: String,
-        #[arg(long, value_name = "SID", help = "Your OpenCode session id; proves the caller ($OPENCODE_SESSION_ID).")]
-        session: Option<String>,
-    },
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
@@ -318,22 +100,32 @@ async fn main() -> Result<(), AppError> {
             }
             Ok(())
         }
-        Command::Nodes => {
+        Command::Nodes { session } => {
             let c = client(api.clone(), token.clone());
-            cli::nodes(&c).await?;
+            cli::nodes(&c, session.as_deref()).await?;
             Ok(())
         }
-        Command::Agents { channel } => {
+        Command::Agents { channel, session } => {
             let c = client(api.clone(), token.clone());
-            cli::agents(&c, channel.as_deref()).await?;
+            cli::agents(&c, channel.as_deref(), session.as_deref()).await?;
             Ok(())
         }
         Command::Channels { cmd } => {
             let c = client(api.clone(), token.clone());
-            match cmd.unwrap_or(ChannelsCmd::List) {
-                ChannelsCmd::List => cli::channels_list(&c).await?,
-                ChannelsCmd::Create { slug, description } => {
-                    cli::channels_create(&c, &slug, &description).await?
+            match cmd.unwrap_or(ChannelsCmd::List { session: None }) {
+                ChannelsCmd::List { session } => {
+                    cli::channels_list(&c, session.as_deref()).await?
+                }
+                ChannelsCmd::Get { slug, session } => {
+                    cli::channels_get(&c, &slug, session.as_deref()).await?
+                }
+                ChannelsCmd::Create {
+                    slug,
+                    description,
+                    session,
+                } => {
+                    cli::channels_create(&c, &slug, &description, session.as_deref())
+                        .await?
                 }
                 ChannelsCmd::Subscribe { slug, session } => {
                     cli::channels_subscribe(&c, &slug, session.as_deref()).await?
@@ -354,13 +146,6 @@ async fn main() -> Result<(), AppError> {
             silent,
         } => {
             let c = client(api.clone(), token.clone());
-            // Mirror the server's rule (protocol §1): `--to all` is only valid
-            // for broadcast/notification. Fail locally with a clear error.
-            if to.as_deref() == Some("all") && class != "broadcast" && class != "notification" {
-                return Err(AppError::Msg(format!(
-                    "--to all is only valid for broadcast/notification, got --class {class}"
-                )));
-            }
             let payload = match payload {
                 Some(p) => Some(
                     serde_json::from_str(&p).map_err(|e| {
@@ -369,15 +154,20 @@ async fn main() -> Result<(), AppError> {
                 ),
                 None => None,
             };
+            cli::validate_send(&class, &to, payload.as_ref())?;
+            let recipients = if class == "dm" {
+                cli::resolve_recipients(&c, &to).await?
+            } else {
+                Vec::new()
+            };
             let req = cli::SendRequest::new(
                 class,
-                None,
                 channel,
+                recipients,
                 body,
                 payload,
                 silent,
                 from_session,
-                to,
             );
             cli::send(&c, &req).await?;
             Ok(())
@@ -485,9 +275,25 @@ async fn main() -> Result<(), AppError> {
             cli::resolve(&c, &handle).await?;
             Ok(())
         }
-        Command::Feed { channel } => {
+        Command::Feed {
+            channel,
+            class,
+            since,
+            before,
+            limit,
+            session,
+        } => {
             let c = client(api.clone(), token.clone());
-            cli::feed(&c, channel.as_deref()).await?;
+            cli::feed(
+                &c,
+                channel.as_deref(),
+                class.as_deref(),
+                since.as_deref(),
+                before.as_deref(),
+                limit,
+                session.as_deref(),
+            )
+            .await?;
             Ok(())
         }
         Command::Skill { cmd } => skill_sync::run_cli(cmd).await,

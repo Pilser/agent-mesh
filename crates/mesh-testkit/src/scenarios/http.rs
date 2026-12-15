@@ -6,7 +6,7 @@
 
 use mesh_domain::{AgentId, MessageClass};
 
-use crate::nodes::{agent, boot_server, get_with_auth, open_store, post_json};
+use crate::nodes::{agent, boot_server, channel, get_with_auth, open_store, post_json};
 use crate::tempdir::TempDir;
 use crate::Check;
 
@@ -35,8 +35,8 @@ async fn a2_peer_bearer() -> Check {
         "payload": {
             "id": pushed_id,
             "class": "broadcast",
-            "channel": null,
-            "recipient": null,
+            "channel": "general",
+            "recipients": [],
             "sender": { "agent_id": "a", "agent_key": "k@r", "node_id": "n" },
             "body": "x",
             "payload": null,
@@ -80,12 +80,15 @@ async fn a3_client_fields_ignored() -> Check {
     let node = store.node_id();
     let a1 = AgentId::mint();
     store.apply_local_agent(&agent(&a1, &node, "al@r")).await.unwrap();
+    let ch = channel("general", &a1, &node);
+    store.apply_local_channel(&ch).await.unwrap();
 
     let live = boot_server(store.clone(), "sec").await;
     let client = reqwest::Client::new();
     let body = serde_json::json!({
         "class": "dm",
-        "recipient": a1.as_str(),
+        "channel": "general",
+        "recipients": [a1.as_str()],
         "body": "hi",
         "id": "msg_CLIENT",
         "sender": { "agent_id": "hack" },
@@ -123,12 +126,22 @@ async fn a4_refusal_no_write() -> Check {
     let before_m = store.messages(Default::default()).await.unwrap().len();
     let before_o = store.ops_since(None, 1_000_000).await.unwrap().len();
 
-    // dm without recipient -> 422 invalid_target
-    let (s1, _) = post_json(&client, &url, serde_json::json!({ "class": "dm", "body": "x" })).await;
-    // channel without a slug -> 422 invalid_target
+    // dm without recipients -> 422 invalid_target
+    let (s1, _) = post_json(
+        &client,
+        &url,
+        serde_json::json!({ "class": "dm", "channel": "general", "body": "x" }),
+    )
+    .await;
+    // old channel class is gone -> 422
     let (s2, _) = post_json(&client, &url, serde_json::json!({ "class": "channel", "body": "x" })).await;
     // bad slug charset -> 422 invalid_channel_slug
-    let (s3, _) = post_json(&client, &url, serde_json::json!({ "class": "channel", "channel": "BAD!", "body": "x" })).await;
+    let (s3, _) = post_json(
+        &client,
+        &url,
+        serde_json::json!({ "class": "broadcast", "channel": "BAD!", "body": "x" }),
+    )
+    .await;
 
     let after_m = store.messages(Default::default()).await.unwrap().len();
     let after_o = store.ops_since(None, 1_000_000).await.unwrap().len();
@@ -146,11 +159,21 @@ async fn a4_refusal_no_write() -> Check {
 // rule holds (pure validator).
 async fn p2_validation() -> Check {
     let name = "P-2 class↔target rule is enforced";
-    let dm_no_rec = mesh_domain::validate_class_target(MessageClass::Dm, None, None, None);
-    let ch_no_slug = mesh_domain::validate_class_target(MessageClass::Channel, None, None, None);
-    let notif_no_payload = mesh_domain::validate_class_target(MessageClass::Notification, None, None, None);
-    let ch_ok = mesh_domain::validate_class_target(MessageClass::Channel, Some("c"), None, None);
-    let ok = dm_no_rec.is_err() && ch_no_slug.is_err() && notif_no_payload.is_err() && ch_ok.is_ok();
+    let dm_no_rec = mesh_domain::validate_class_target(MessageClass::Dm, "general", &[], None);
+    let no_slug = mesh_domain::validate_class_target(MessageClass::Broadcast, "", &[], None);
+    let notif_no_payload =
+        mesh_domain::validate_class_target(MessageClass::Notification, "general", &[], None);
+    let bcast_ok =
+        mesh_domain::validate_class_target(MessageClass::Broadcast, "general", &[], None);
+    let dm_ok = mesh_domain::validate_class_target(
+        MessageClass::Dm,
+        "general",
+        &[AgentId::mint()],
+        None,
+    );
+    let ok = dm_no_rec.is_err() && no_slug.is_err() && notif_no_payload.is_err()
+        && bcast_ok.is_ok()
+        && dm_ok.is_ok();
     Check::new(name, ok, None)
 }
 

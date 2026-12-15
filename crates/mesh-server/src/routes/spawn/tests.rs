@@ -167,4 +167,5 @@ fn sp3_bootstrap_prompt_contents() {
         "{p2}"
     );
     assert!(p2.contains("--class dm"), "{p2}");
+    assert!(!p.contains("--class channel"), "{p}");
 }

@@ -57,6 +57,15 @@ pub fn unauthorized() -> HttpResponse {
     )
 }
 
+/// V-1: membership refusal for channel-scoped surfaces.
+pub fn not_member(slug: &str) -> HttpResponse {
+    refusal(
+        StatusCode::FORBIDDEN,
+        "not_member",
+        format!("agent is not subscribed to channel '{slug}'"),
+    )
+}
+
 pub fn method_not_allowed() -> HttpResponse {
     refusal(
         StatusCode::METHOD_NOT_ALLOWED,

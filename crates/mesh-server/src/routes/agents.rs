@@ -2,7 +2,6 @@
 //! the CR-001 identity endpoints (`POST /api/identity`, `GET /api/resolve`,
 //! `POST /api/agents/<id>/username`, `POST /api/agents/<id>/session`).
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -16,6 +15,9 @@ use serde::Deserialize;
 use crate::auth::Caller;
 use crate::respond::{self, HttpResponse};
 use crate::state::AppState;
+
+mod discovery;
+pub use discovery::{get, list};
 
 /// `POST /api/identity` body (CR-001). Only `session_id` is required; the rest
 /// are used to register the agent on first sight.
@@ -242,31 +244,6 @@ pub async fn identity(state: Arc<AppState>, req: Request<Incoming>) -> HttpRespo
     )
 }
 
-/// WP-M09 (N-4): serialize agent profiles with additive `node_name` /
-/// `node_hostname` enrichment resolved from the node directory ("" fallback
-/// for unknown nodes). All original fields are preserved verbatim.
-async fn enriched_agent_values(state: &AppState, agents: &[AgentProfile]) -> Vec<serde_json::Value> {
-    let profiles = crate::routes::nodes::node_map(state).await;
-    agents
-        .iter()
-        .map(|a| {
-            let mut v = serde_json::to_value(a).unwrap_or(serde_json::Value::Null);
-            let prof = profiles.get(a.node_id.as_str());
-            if let serde_json::Value::Object(map) = &mut v {
-                map.insert(
-                    "node_name".to_owned(),
-                    serde_json::json!(prof.map(|p| p.name.clone()).unwrap_or_default()),
-                );
-                map.insert(
-                    "node_hostname".to_owned(),
-                    serde_json::json!(prof.map(|p| p.hostname.clone()).unwrap_or_default()),
-                );
-            }
-            v
-        })
-        .collect()
-}
-
 /// `GET /api/resolve/<handle>` — resolve an agent_id / username / session to an
 /// agent (CR-001). Unknown -> 404 with `didYouMean[]`.
 pub async fn resolve(state: Arc<AppState>, handle: &str) -> HttpResponse {
@@ -286,45 +263,6 @@ pub async fn resolve(state: Arc<AppState>, handle: &str) -> HttpResponse {
             )
         }
         Ok(None) => not_found_handle(handle),
-        Err(_) => respond::internal(),
-    }
-}
-
-pub async fn list(state: Arc<AppState>, query: &HashMap<String, String>) -> HttpResponse {
-    if let Some(slug) = query.get("channel") {
-        match state.store.channel_by_slug(slug).await {
-            Ok(Some(ch)) => match state.store.subscribers(&ch.id.as_str()).await {
-                Ok(subs) => {
-                    let mut out = Vec::new();
-                    for sid in subs {
-                        if let Ok(Some(a)) = state.store.get_agent(&sid).await {
-                            out.push(a);
-                        }
-                    }
-                    let enriched = enriched_agent_values(state.as_ref(), &out).await;
-                    respond::json_response(StatusCode::OK, &enriched)
-                }
-                Err(_) => respond::internal(),
-            },
-            Ok(None) => respond::not_found(&format!("channel '{slug}'")),
-            Err(_) => respond::internal(),
-        }
-    } else {
-        match state.store.list_agents().await {
-            Ok(v) => {
-                let enriched = enriched_agent_values(state.as_ref(), &v).await;
-                respond::json_response(StatusCode::OK, &enriched)
-            }
-            Err(_) => respond::internal(),
-        }
-    }
-}
-
-pub async fn get(state: Arc<AppState>, id: &str) -> HttpResponse {
-    let aid = AgentId::new(id);
-    match state.store.get_agent(&aid).await {
-        Ok(Some(a)) => respond::json_response(StatusCode::OK, &a),
-        Ok(None) => respond::not_found(&format!("agent '{id}'")),
         Err(_) => respond::internal(),
     }
 }

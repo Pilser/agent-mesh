@@ -1,7 +1,7 @@
 //! WP-M02 — subscription repo. Subscriptions LWW on their composite key.
 
 use chrono::{DateTime, Utc};
-use mesh_domain::{AgentId, ChannelId};
+use mesh_domain::{AgentId, Channel, ChannelId};
 use turso::params::Params;
 use turso::Value;
 
@@ -78,5 +78,84 @@ impl MeshStore {
             out.push(convert::subscription_agent(&row)?);
         }
         Ok(out)
+    }
+
+    /// Whether `agent` has an active subscription to the non-deleted channel
+    /// with slug `slug`.
+    pub async fn is_subscribed(
+        &self,
+        agent: &AgentId,
+        slug: &str,
+    ) -> Result<bool, StoreError> {
+        let guard = self.lock().await;
+        let mut rows = guard
+            .query(
+                "SELECT 1 FROM channels c \
+                 JOIN subscriptions s ON s.channel_id = c.id \
+                 WHERE c.slug = ?1 AND c.deleted = 0 \
+                   AND s.agent_id = ?2 AND s.deleted = 0",
+                Params::Positional(vec![convert::txt(slug), convert::txt(agent.as_str())]),
+            )
+            .await
+            .map_err(StoreError::db)?;
+        Ok(rows.next().await.map_err(StoreError::db)?.is_some())
+    }
+
+    /// Non-deleted channels with an active subscription for `agent`, ordered
+    /// by slug. Used by membership-scoped discovery (WP-M12 V-1/V-4).
+    pub async fn subscribed_channels(
+        &self,
+        agent: &AgentId,
+    ) -> Result<Vec<Channel>, StoreError> {
+        let guard = self.lock().await;
+        let mut rows = guard
+            .query(
+                "SELECT c.id, c.slug, c.name, c.description, c.creator_agent, \
+                        c.created_at, c.archived, c.deleted, c.updated_at \
+                 FROM channels c \
+                 JOIN subscriptions s ON s.channel_id = c.id \
+                 WHERE c.deleted = 0 AND s.agent_id = ?1 AND s.deleted = 0 \
+                 ORDER BY c.slug",
+                Params::Positional(vec![convert::txt(agent.as_str())]),
+            )
+            .await
+            .map_err(StoreError::db)?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().await.map_err(StoreError::db)? {
+            out.push(convert::channel(&row)?);
+        }
+        Ok(out)
+    }
+
+    /// Slug of a non-deleted channel both agents are actively subscribed to,
+    /// chosen deterministically by slug. `None` when they share no channel.
+    pub async fn find_shared_channel(
+        &self,
+        a: &AgentId,
+        b: &AgentId,
+    ) -> Result<Option<String>, StoreError> {
+        let guard = self.lock().await;
+        let mut rows = guard
+            .query(
+                "SELECT c.slug FROM channels c \
+                 JOIN subscriptions sa ON sa.channel_id = c.id \
+                   AND sa.agent_id = ?1 AND sa.deleted = 0 \
+                 JOIN subscriptions sb ON sb.channel_id = c.id \
+                   AND sb.agent_id = ?2 AND sb.deleted = 0 \
+                 WHERE c.deleted = 0 \
+                 ORDER BY c.slug ASC LIMIT 1",
+                Params::Positional(vec![
+                    convert::txt(a.as_str()),
+                    convert::txt(b.as_str()),
+                ]),
+            )
+            .await
+            .map_err(StoreError::db)?;
+        match rows.next().await.map_err(StoreError::db)? {
+            Some(row) => Ok(Some(convert::text(
+                &row.get_value(0).map_err(StoreError::db)?,
+            )?)),
+            None => Ok(None),
+        }
     }
 }

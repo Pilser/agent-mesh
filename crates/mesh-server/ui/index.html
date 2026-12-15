@@ -82,15 +82,14 @@
           <div class="field-row">
             <label>Class
               <select id="composer-class">
-                <option value="dm">dm — one agent</option>
-                <option value="channel">channel — subscribers</option>
-                <option value="broadcast">broadcast — all agents</option>
-                <option value="notification">notification — structured alert</option>
+                <option value="dm">dm — direct recipients in a channel</option>
+                <option value="broadcast">broadcast — channel members</option>
+                <option value="notification">notification — channel alert</option>
               </select>
             </label>
-            <label id="target-field" hidden>
+            <label id="target-field">
               <span id="target-label">Channel</span>
-              <select id="composer-channel" hidden></select>
+              <select id="composer-channel"></select>
               <select id="composer-recipient" hidden></select>
             </label>
             <label id="source-field" hidden>Source tag (optional)

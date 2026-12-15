@@ -199,7 +199,9 @@ function renderMessage(message) {
   meta.appendChild(el('span', 'tag class ' + cls.replace(/[^a-z-]/g, ''), cls));
   meta.appendChild(el('span', 'tag source', 'source: ' + shown(message.channel, '—')));
   meta.appendChild(el('span', 'who', shown(pick(message.sender, ['agent_key', 'agent_id'], 'unknown'), 'unknown')));
-  if (message.recipient) meta.appendChild(el('span', 'tag', '→ ' + recipientText(message.recipient)));
+  if (Array.isArray(message.recipients) && message.recipients.length) {
+    meta.appendChild(el('span', 'tag', '→ ' + message.recipients.map(recipientText).join(', ')));
+  }
   if (message.silent) meta.appendChild(el('span', 'tag flag', 'silent'));
   meta.appendChild(el('span', 'time', fmtTime(message.created_at)));
   article.appendChild(meta);

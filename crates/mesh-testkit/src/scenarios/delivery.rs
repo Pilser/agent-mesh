@@ -10,7 +10,7 @@ use mesh_domain::{AgentId, DeliveryState, Envelope, MessageClass, MsgId, NodeId,
 use mesh_opencode::{DeliveryClient, DeliveryTarget};
 
 use crate::fakes::opencode::FakeOpenCode;
-use crate::nodes::{agent, boot_server, open_store, post_json};
+use crate::nodes::{agent, boot_server, channel, open_store, post_json};
 use crate::tempdir::TempDir;
 use crate::Check;
 
@@ -19,9 +19,9 @@ fn envelope_for(silent: bool) -> Envelope {
     let sender = AgentId::mint();
     Envelope {
         id: MsgId::mint(),
-        class: MessageClass::Notification,
-        channel: None,
-        recipient: None,
+        class: MessageClass::Broadcast,
+        channel: "general".to_owned(),
+        recipients: Vec::new(),
         sender: Sender {
             agent_id: sender.clone(),
             agent_key: "a@r".to_owned(),
@@ -128,10 +128,18 @@ async fn d1_node_delivers_local_only() -> Check {
     let remote = AgentId::mint();
     store.apply_local_agent(&agent(&local, &node, "loc@r")).await.unwrap();
     store.apply_local_agent(&agent(&remote, &remote_node, "rem@r")).await.unwrap();
+    let ch = channel("general", &local, &node);
+    store.apply_local_channel(&ch).await.unwrap();
+    store.apply_local_subscription(&remote, &ch.id).await.unwrap();
 
     let live = boot_server(store.clone(), "sec").await;
     let client = reqwest::Client::new();
-    let body = serde_json::json!({ "class": "dm", "recipient": remote.as_str(), "body": "hi" });
+    let body = serde_json::json!({
+        "class": "dm",
+        "channel": "general",
+        "recipients": [remote.as_str()],
+        "body": "hi"
+    });
     let (status, val) = post_json(&client, &format!("{}/api/messages", live.local_url()), body).await;
     let msg_id = val["id"].as_str().unwrap_or("").to_owned();
     let due = store.due_deliveries(Utc::now(), 100).await.unwrap();
@@ -150,10 +158,17 @@ async fn d5_operator_no_intent() -> Check {
     let node = store.node_id();
     let op_id = AgentId::new("agent_operator");
     store.apply_local_agent(&agent(&op_id, &node, "operator@n")).await.unwrap();
+    let ch = channel("general", &op_id, &node);
+    store.apply_local_channel(&ch).await.unwrap();
 
     let live = boot_server(store.clone(), "sec").await;
     let client = reqwest::Client::new();
-    let body = serde_json::json!({ "class": "dm", "recipient": op_id.as_str(), "body": "reply" });
+    let body = serde_json::json!({
+        "class": "dm",
+        "channel": "general",
+        "recipients": [op_id.as_str()],
+        "body": "reply"
+    });
     let (status, val) = post_json(&client, &format!("{}/api/messages", live.local_url()), body).await;
     let msg_id = val["id"].as_str().unwrap_or("").to_owned();
     let due = store.due_deliveries(Utc::now(), 100).await.unwrap();

@@ -20,4 +20,8 @@ mod tests;
 #[cfg(test)]
 mod tests_derivation;
 #[cfg(test)]
+mod tests_migration;
+#[cfg(test)]
 mod tests_retry;
+#[cfg(test)]
+mod tests_visibility;

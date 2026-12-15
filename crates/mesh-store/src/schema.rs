@@ -122,4 +122,29 @@ CREATE TABLE IF NOT EXISTS nodes (
 );
 "#;
 
-pub(crate) const SCHEMA_VERSION: i64 = 3;
+/// v4 (WP-M12): every message is channel-scoped with a required `channel` and
+/// a `recipients` JSON list. Legacy messages and delivery intents are wiped
+/// rather than converted; subscriptions/channels/agents stay. The `deliveries`
+/// table is recreated empty by the unconditional heal batch (`MIGRATION_V1`)
+/// immediately after migrations. Runs exactly once, when `user_version < 4`.
+pub(crate) const MIGRATION_V4: &str = r#"
+DROP TABLE IF EXISTS deliveries;
+DROP TABLE IF EXISTS messages;
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY,
+  class TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  recipients TEXT NOT NULL,
+  sender TEXT NOT NULL,
+  body TEXT NOT NULL,
+  payload TEXT,
+  silent INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  origin_node TEXT NOT NULL,
+  redacted INTEGER NOT NULL DEFAULT 0,
+  updated_by TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_msg_channel ON messages(channel, created_at);
+"#;
+
+pub(crate) const SCHEMA_VERSION: i64 = 4;

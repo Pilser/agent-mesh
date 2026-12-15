@@ -108,7 +108,10 @@ archive on the same channel → one full row wins). Per-field LWW is a later WP 
 
 ### Messages are append-only
 
-- A message has no LWW; its `id` is its identity.
+- A message has no LWW; its `id` is its identity. Its op payload is the full WP-M12 envelope
+  (`protocol.md` §3): required `channel`, `recipients` list, class `dm`/`broadcast`/`notification`.
+- Migration v4 wipes legacy messages and delivery intents; no legacy `recipient`/channel-less shape
+  is accepted or converted.
 - An inbound message whose `id` already exists is skipped (dedup).
 - Redaction/retention is `op=redact`, which nulls `body` under a tombstone-like record; it is
   LWW against a future un-redact, which does not exist — so redaction is terminal.

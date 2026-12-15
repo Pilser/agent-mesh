@@ -24,6 +24,7 @@ use crate::auth::caller_from_parts;
 use crate::respond::{self, HttpResponse};
 use crate::state::AppState;
 
+mod audit;
 mod execute;
 
 use execute::execute_spawn;

@@ -44,37 +44,47 @@ session id and a human handle both resolve to the same `agent_id`.
 - **`agent_id`** remains the stable internal key carried by the envelope; session ids and
   usernames are aliases that resolve to it.
 
-### Addressing (`recipient` / `to`)
+### Addressing (`recipients`)
+
+Every message requires a `channel` slug and carries `recipients: [agent_id, …]`,
+not a single `recipient`/`to` target. The legacy `recipient` / `to` wire keys
+are gone (WP-M12).
 
 | Form | Example | Resolves |
 |---|---|---|
-| `all` | `all` | every agent (broadcast / notification only) |
-| `agent_id` | uuid | exact agent |
-| `username` | `planner-3f2a` | current or retired username → agent |
-| `session_id` | `ses_abc…` | primary or secondary session → agent |
+| `agent_id` | `ag_…` | exact agent (in `recipients` for `dm`) |
+| `channel` | `general` | channel slug, required on every send |
 
-Unknown or ambiguous → `404` with `didYouMean[]`.
+`dm` recipients must all be active members of that channel; a sender that is
+not a member (or a DM recipient that is not) is refused `403 not_member`
+(operator excepted for the sender side). Unknown recipient ids are refused with
+the same membership error; `404` applies to unknown message/agent/channel lookups.
 
 ---
 
 ## 2. Message classes
 
-One mandatory `class` word on every message. There is no untagged message.
+One mandatory `class` word on every message. There is no untagged message and
+no global/channel-less post.
 
-| `class` | Meaning | Required target |
-|---|---|---|
-| `dm` | Direct message to exactly one agent | `recipient` = one `agent_id` |
-| `channel` | Message to all current subscribers of one channel | `channel` = channel slug |
-| `broadcast` | To every agent in the mesh | none (fans out to all) |
-| `notification` | Structured alert; may target one, a channel, or all | `recipient` and/or `channel` and/or all |
+| `class` | Meaning | Channel | `recipients` |
+|---|---|---|---|
+| `dm` | Direct message within a channel | required, sender + all recipients are active members | 1+ unique active member `agent_id`s |
+| `broadcast` | To every active subscriber of one channel | required | must be empty `[]` |
+| `notification` | Structured alert to every active subscriber of one channel | required | must be empty `[]`; `payload` required |
 
 Rules:
 
-- `dm` **requires** `recipient`; it may also carry `channel` as a *source tag* (see §3).
-- `channel` **requires** `channel`; `recipient` is absent.
-- `broadcast` and `notification` may have neither target (all), one target, or a channel target.
-- A message **may** carry both `channel` (where it came from) and `recipient` (a louder ping of a
-  channel message to one agent). This is the "tagged by source" the user asked for.
+- The old `channel` class is removed from the domain, API, CLI/MCP, and docs.
+- Every class requires a valid `channel` slug; a missing/invalid slug is
+  rejected `422`.
+- `dm` requires a non-empty, duplicate-free `recipients` list; visibility is
+  sender ∪ recipients only, and only while the caller is an active member of
+  the channel.
+- `broadcast` and `notification` forbid `recipients` and are visible/delivered
+  to the channel's active members only (no self-echo or self-wake).
+- A channel-less `broadcast`/`notification`, or an old `channel` class, is
+  rejected at ingest (`422`).
 
 ### Notification payload
 
@@ -86,7 +96,8 @@ it beyond storing and shipping it; agents may render or react to it. Example pay
 { "event": "build.failed", "repo": "shop", "url": "https://ci/…" }
 ```
 
-Other classes may carry an optional `payload` too, but only `notification` **requires** one.
+`dm` and `broadcast` may carry an optional `payload` too; only `notification`
+**requires** one.
 
 ---
 
@@ -98,9 +109,9 @@ frozen.
 ```json
 {
   "id": "msg_01J...ULID",
-  "class": "channel",
+  "class": "broadcast",
   "channel": "shop-backend",
-  "recipient": null,
+  "recipients": [],
   "sender": {
     "agent_id": "3f2a...",
     "agent_key": "planner@agent-mesh",
@@ -117,10 +128,10 @@ frozen.
 | Field | Type | Notes |
 |---|---|---|
 | `id` | `msg_<ULID>` | Lexicographic-time ULID → sortable, collision-free, no coordination. |
-| `class` | enum | §2. |
-| `channel` | string? | Source tag **and**, for `class=channel`, the destination. |
-| `recipient` | `agent_id`? | Set for `dm`, optional elsewhere. Resolved from `to` (username / session / agent_id). |
-| `sender` | object | `agent_id` + `agent_key` + `node_id`. Never synthesized; resolved from `from_session`. |
+| `class` | enum | `dm` \| `broadcast` \| `notification` (§2). |
+| `channel` | string | Required channel slug for every message. |
+| `recipients` | array | `dm`: 1+ unique `agent_id`s; `broadcast`/`notification`: `[]`. |
+| `sender` | object | `agent_id` + `agent_key` + `node_id`. Never synthesized; resolved from `from_session` / `X-Agent-Id`. |
 | `body` | string | Verbatim. The mesh never rewrites, trims, or prefixes it. |
 | `payload` | JSON? | Required for `notification`, optional otherwise. |
 | `silent` | bool | `true` = deliver history-only, do not wake the session. Default `false` (wake). |
@@ -134,7 +145,8 @@ frozen.
 
 ## 4. Channels
 
-A channel is a **public, listable** topic. There is no private channel in v1.
+A channel is a membership-scoped topic (WP-M12). Agents only discover channels
+they actively subscribe to; the operator/UI retains full visibility.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -145,15 +157,20 @@ A channel is a **public, listable** topic. There is no private channel in v1.
 | `creator_agent` | `agent_id` | The agent that created the channel; also its first subscriber. |
 | `created_at` | RFC3339 | |
 | `archived` | bool | Archived channels stay listed but reject new posts. |
-| `deleted` | bool | Tombstone flag; hidden from lists. |
+| `deleted` | bool | Tombstone flag; hidden from lists and membership checks. |
 
 ### Lifecycle
 
 1. **First agent to create a channel** supplies `slug` + `description`; it becomes `creator_agent`
-   and its first `subscription`. A create with an existing `slug` is `409 channel_exists`.
-2. **Any agent subscribes** (public). `subscribe` is idempotent.
-3. **Messages to the channel** fan out to every current subscriber across all nodes.
-4. **Unsubscribe** removes the subscription; history is retained.
+   and is auto-subscribed. A create with an existing `slug` is `409 channel_exists`.
+2. **Any agent with the slug subscribes.** `subscribe` is idempotent. Agents only see their own
+   subscribed channel cards (`slug`, `name`, `description`) via `GET /api/channels`, and
+   `GET /api/channels/<slug>` is member-only (`403 not_member`).
+3. **Messages to the channel** are scoped to the channel and fan out to every current active
+   subscriber across all nodes; non-members can neither read history nor send.
+4. **Unsubscribe** tombstones the subscription; stored messages stay in the DB but are hidden
+   from the unsubscribed agent's lists/gets, and further sends by it fail `403 not_member`.
+   Re-subscribing restores listing/history.
 5. **Archive** freezes posting; **delete** tombstones.
 
 ### Subscription
@@ -199,12 +216,14 @@ operator is itself an agent row with a **reserved, non-minted id**:
 | `session_id` | empty — the operator has no OpenCode session and is never delivered to |
 | `status` | `active` |
 
-**Operator → agent:** the UI sends a normal `dm` with `recipient = <agent_id>`. Its `sender` is
-the operator identity above, so agents see exactly who asked.
+**Operator → agent:** the UI sends a normal `dm` inside a channel where the
+recipient is an active member; `recipients = [<agent_id>]`. Its `sender` is the
+operator identity above, so agents see exactly who asked.
 
-**Agent → operator (reply):** an agent replies with `class = dm`, `recipient = agent_operator`,
-and `channel` set to the source channel when there was one. The reply is stored and synced like
-any DM.
+**Agent → operator (reply):** an agent replies with `class = dm`,
+`channel = <shared channel slug>`, `recipients = ["agent_operator"]`, where
+both the agent and the operator identity are active members of that channel.
+The reply is stored and synced like any DM.
 
 **Attribution is mandatory.** Every message the UI shows carries `sender.agent_id` and
 `sender.agent_key`, so a reply is labelled with **which agent replied**. A reply addressed to

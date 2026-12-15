@@ -6,32 +6,164 @@ use clap::Parser;
 use crate::{Cli, Command};
 
 #[test]
-fn cli_parses_send_with_from_session_and_to() {
+fn cli_parses_send_dm_with_channel_and_multi_recipients() {
     let cli = Cli::try_parse_from([
         "mesh",
         "send",
         "--from-session",
         "ses_abc",
-        "--to",
-        "all",
         "--class",
-        "broadcast",
+        "dm",
+        "--channel",
+        "general",
+        "--to",
+        "alice,bob",
         "--body",
         "hi",
     ])
     .unwrap();
     match cli.cmd {
         Command::Send {
-            class, to, from_session, body, ..
+            class,
+            to,
+            from_session,
+            channel,
+            body,
+            ..
         } => {
-            assert_eq!(class, "broadcast");
-            assert_eq!(to.as_deref(), Some("all"));
+            assert_eq!(class, "dm");
+            assert_eq!(to, vec!["alice".to_owned(), "bob".to_owned()]);
             assert_eq!(from_session.as_deref(), Some("ses_abc"));
+            assert_eq!(channel, "general");
             assert_eq!(body, "hi");
         }
         other => panic!("expected send, got {other:?}"),
     }
 }
+
+#[test]
+fn send_requires_channel_and_rejects_removed_channel_class() {
+    assert!(Cli::try_parse_from([
+        "mesh", "send", "--class", "dm", "--to", "alice", "--body", "hi",
+    ])
+    .is_err());
+    assert!(Cli::try_parse_from([
+        "mesh", "send", "--class", "channel", "--channel", "general", "--body", "hi",
+    ])
+    .is_err());
+}
+
+#[test]
+fn cli_parses_feed_filters_and_pagination() {
+    let cli = Cli::try_parse_from([
+        "mesh",
+        "feed",
+        "--session",
+        "ses_abc",
+        "--channel",
+        "general",
+        "--class",
+        "broadcast",
+        "--limit",
+        "10",
+        "--before",
+        "2026-12-15T10:00:00Z",
+        "--since",
+        "2026-12-15T09:00:00Z",
+    ])
+    .unwrap();
+    match cli.cmd {
+        Command::Feed {
+            channel,
+            class,
+            since,
+            before,
+            limit,
+            session,
+        } => {
+            assert_eq!(channel.as_deref(), Some("general"));
+            assert_eq!(class.as_deref(), Some("broadcast"));
+            assert_eq!(since.as_deref(), Some("2026-12-15T09:00:00Z"));
+            assert_eq!(before.as_deref(), Some("2026-12-15T10:00:00Z"));
+            assert_eq!(limit, Some(10));
+            assert_eq!(session.as_deref(), Some("ses_abc"));
+        }
+        other => panic!("expected feed, got {other:?}"),
+    }
+    let plain = Cli::try_parse_from(["mesh", "feed"]).unwrap();
+    match plain.cmd {
+        Command::Feed {
+            channel,
+            class,
+            limit,
+            session,
+            ..
+        } => {
+            assert!(channel.is_none());
+            assert!(class.is_none());
+            assert!(limit.is_none());
+            assert!(session.is_none());
+        }
+        other => panic!("expected feed, got {other:?}"),
+    }
+}
+
+#[test]
+fn read_commands_accept_session() {
+    let nodes = Cli::try_parse_from(["mesh", "nodes", "--session", "ses_abc"]).unwrap();
+    match nodes.cmd {
+        Command::Nodes { session } => assert_eq!(session.as_deref(), Some("ses_abc")),
+        other => panic!("expected nodes, got {other:?}"),
+    }
+    let agents = Cli::try_parse_from([
+        "mesh", "agents", "--channel", "general", "--session", "ses_abc",
+    ])
+    .unwrap();
+    match agents.cmd {
+        Command::Agents { channel, session } => {
+            assert_eq!(channel.as_deref(), Some("general"));
+            assert_eq!(session.as_deref(), Some("ses_abc"));
+        }
+        other => panic!("expected agents, got {other:?}"),
+    }
+    let list = Cli::try_parse_from(["mesh", "channels", "list", "--session", "ses_abc"]).unwrap();
+    match list.cmd {
+        Command::Channels { cmd: Some(crate::args::ChannelsCmd::List { session }) } => {
+            assert_eq!(session.as_deref(), Some("ses_abc"));
+        }
+        other => panic!("expected channels list, got {other:?}"),
+    }
+    let get = Cli::try_parse_from([
+        "mesh", "channels", "get", "general", "--session", "ses_abc",
+    ])
+    .unwrap();
+    match get.cmd {
+        Command::Channels { cmd: Some(crate::args::ChannelsCmd::Get { slug, session }) } => {
+            assert_eq!(slug, "general");
+            assert_eq!(session.as_deref(), Some("ses_abc"));
+        }
+        other => panic!("expected channels get, got {other:?}"),
+    }
+    let create = Cli::try_parse_from([
+        "mesh",
+        "channels",
+        "create",
+        "shop",
+        "--description",
+        "a shop",
+        "--session",
+        "ses_abc",
+    ])
+    .unwrap();
+    match create.cmd {
+        Command::Channels { cmd: Some(crate::args::ChannelsCmd::Create { slug, session, .. }) } => {
+            assert_eq!(slug, "shop");
+            assert_eq!(session.as_deref(), Some("ses_abc"));
+        }
+        other => panic!("expected channels create, got {other:?}"),
+    }
+}
+
 #[test]
 fn register_defaults_name_to_agent() {
     let cli = Cli::try_parse_from(["mesh", "register", "--session", "ses_abc"]).unwrap();

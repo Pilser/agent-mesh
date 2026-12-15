@@ -9,7 +9,6 @@ use mesh_domain::{Envelope, MessageClass};
 fn class_word(class: MessageClass) -> &'static str {
     match class {
         MessageClass::Dm => "dm",
-        MessageClass::Channel => "channel",
         MessageClass::Broadcast => "broadcast",
         MessageClass::Notification => "notification",
     }
@@ -17,14 +16,14 @@ fn class_word(class: MessageClass) -> &'static str {
 
 /// Render the delivery text: prefix line, then the body byte-for-byte.
 ///
+/// Every message carries a required channel slug, so `<slug>` is never `-`.
 /// A `notification` with a payload appends `\n\n--- payload ---\n<json>`.
 /// No trailing newline is added to a body that does not have one.
 pub fn render_envelope(env: &Envelope) -> String {
-    let channel = env.channel.as_deref().unwrap_or("-");
     let mut text = format!(
         "[mesh:{} channel={} from={} msg={}]\n{}",
         class_word(env.class),
-        channel,
+        env.channel,
         env.sender.agent_key,
         env.id,
         env.body

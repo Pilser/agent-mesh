@@ -1,10 +1,12 @@
-//! Delivery receipts: when a delivery for a remote sender reaches a notable
-//! state, append a `dm` inside the original message's channel back to that
-//! sender (WP-M12: no global notifications). The receipt is itself a normal
-//! synced message; the sender's node derives its delivery intent on apply.
-//! Receipts are suppressed for local senders (they can query
-//! `GET /api/messages/<id>` deliveries), for receipt messages themselves, and
-//! when the original sender is no longer an active member of the channel.
+//! Delivery receipts: when a delivery for a remote sender reaches a terminal
+//! state (`admitted` or `dead-lettered`), append a `dm` inside the original
+//! message's channel back to that sender (WP-M12: no global notifications).
+//! Transient `retrying` failures do not emit receipts.
+//! The receipt is itself a normal synced message; the sender's node derives
+//! its delivery intent on apply. Receipts are suppressed for local senders
+//! (they can query `GET /api/messages/<id>` deliveries), for receipt messages
+//! themselves, and when the original sender is no longer an active member of
+//! the channel.
 
 use std::sync::Arc;
 
@@ -83,8 +85,9 @@ async fn receipt_sender(state: &AppState, target: &AgentProfile) -> Sender {
     sender_from_profile(&state.store, &agent).await
 }
 
-/// Append and broadcast a delivery receipt when the rules allow it. Failures
-/// are logged and never affect the delivery itself.
+/// Append and broadcast a delivery receipt for a terminal outcome (`admitted`
+/// or `dead-lettered`) when the rules allow it. Failures are logged and never
+/// affect the delivery itself.
 pub(crate) async fn maybe_send_receipt(
     state: &Arc<AppState>,
     env: &Envelope,
@@ -203,8 +206,8 @@ mod tests {
             "delivery receipt: message msg_2 to @alice -> admitted"
         );
         assert_eq!(
-            receipt_body(&msg, "alice", "retrying", 1, Some("connection refused")),
-            "delivery receipt: message msg_2 to @alice -> retrying (attempts 1: connection refused)"
+            receipt_body(&msg, "alice", "dead-lettered", 2, Some("connection refused")),
+            "delivery receipt: message msg_2 to @alice -> dead-lettered (attempts 2: connection refused)"
         );
     }
 

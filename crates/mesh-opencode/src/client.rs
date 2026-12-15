@@ -20,19 +20,41 @@ pub struct DeliveryClient {
 
 /// The JSON body of `POST /api/session/{id}/prompt`.
 ///
-/// `id` is the envelope id, used as OpenCode's message idempotency key so
-/// at-least-once retries return the original item instead of duplicating it.
+/// `id` is derived from the envelope id and the target session id, used as
+/// OpenCode's message idempotency key so at-least-once retries to the same
+/// session return the original item instead of duplicating it, while different
+/// recipient sessions get distinct ids (OpenCode message ids are globally unique).
 #[derive(Debug, Serialize)]
-pub(crate) struct PromptBody<'a> {
-    id: &'a str,
+pub(crate) struct PromptBody {
+    id: String,
     text: String,
-    delivery: &'a str,
+    delivery: &'static str,
 }
 
-/// Build the prompt body from one envelope. Pure; retries serialize the same `id`.
-pub(crate) fn prompt_body(env: &Envelope) -> PromptBody<'_> {
+/// Derive the per-recipient prompt id. Pure and stable across processes:
+/// `<env_id>-<16 hex chars of FNV-1a 64 over session_id>`. Starts with `msg_`
+/// because `env_id` does; same envelope + same session is identical (retry-safe),
+/// same envelope + different session differs, and different envelopes differ.
+pub(crate) fn prompt_id(env_id: &str, session_id: &str) -> String {
+    format!("{env_id}-{:016x}", fnv1a_64(session_id.as_bytes()))
+}
+
+/// 64-bit FNV-1a: small, deterministic, not `DefaultHasher` (whose output is
+/// not guaranteed stable across Rust releases or processes).
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Build the prompt body from one envelope and target session. Pure; retries to
+/// the same session serialize the same `id`, different sessions get different ids.
+pub(crate) fn prompt_body(env: &Envelope, session_id: &str) -> PromptBody {
     PromptBody {
-        id: env.id.as_str(),
+        id: prompt_id(env.id.as_str(), session_id),
         text: DeliveryClient::render(env),
         delivery: delivery_mode(env.silent),
     }
@@ -62,7 +84,7 @@ impl DeliveryClient {
             Err(error) => return Outcome::Failed { status: None, error },
         };
 
-        let body = prompt_body(env);
+        let body = prompt_body(env, &t.session_id);
 
         let request = self.http.post(url).json(&body);
         let request = self.basic_auth_request(request, t);

@@ -38,7 +38,7 @@ POST http://127.0.0.1:<port>/api/session/<session_id>/prompt
 Authorization: Basic <OPENCODE_SERVER_USERNAME>:<OPENCODE_SERVER_PASSWORD>   (only if password set)
 Content-Type: application/json
 
-{ "id": "<envelope id>", "text": "<rendered body>", "delivery": "steer" }
+{ "id": "<env_id>-<hash(session_id)>", "text": "<rendered body>", "delivery": "steer" }
 ```
 
 | Concern | Rule |
@@ -46,9 +46,9 @@ Content-Type: application/json
 | Host | **Loopback only.** `127.0.0.1`. Never a remote host. |
 | Port | **Auto-discovered** from `~/.local/state/opencode/service.json` (`config.md`); `MESH_OPENCODE_PORT` overrides. |
 | Auth | Basic, discovered from the same file; `OPENCODE_SERVER_PASSWORD` overrides. Username default `opencode`. |
-| Body | `id` is the envelope id (`msg_<ULID>`, matching OpenCode's message id shape), carried as the idempotency key so at-least-once retries never duplicate in OpenCode. `text` is the rendered message (§3). `delivery` is always `steer` (§3); `silent` stays envelope metadata and never selects `queue`. |
+| Body | `id` is a deterministic per-recipient prompt id: `<env_id>-<hash(session_id)>` (OpenCode's message-id shape, starts `msg_`; hash is FNV-1a 64-bit hex of the target `session_id`). OpenCode durable message ids are **globally unique across sessions**, so a single envelope fanned out to multiple recipients must not reuse one id; different recipient sessions get different ids. Retrying the same envelope to the same session reuses the same id, so at-least-once retries are idempotent (same id + same session returns 200). `text` is the rendered message (§3). `delivery` is always `steer` (§3); `silent` stays envelope metadata and never selects `queue`. |
 | Success | **Any 2xx** = `admitted`. V2 answers `200` with a body; the body is ignored. |
-| Failure | Non-2xx or transport error = the intent stays non-terminal and retries (§4), except terminal 4xx (§4). `409 SessionBusy` (OpenCode `SessionBusyErrorEncoded`, prompt conflicts with a running turn) is transient. |
+| Failure | Non-2xx or transport error = the intent stays non-terminal and retries (§4), except terminal 4xx (§4). `409` is transient and covers both `ConflictError` (prompt message id conflicts with an existing durable record in a *different* session) and `SessionBusy` (prompt conflicts with a running turn). With the per-recipient derived id, a retry to the same session is safe (idempotent, 200) and cannot trigger a cross-session id conflict. |
 
 **What "admitted" means for a closed TUI (verified):** the OpenCode background server persists
 the prompt to the session store at send time regardless of whether the TUI/agent is attached.
@@ -118,7 +118,7 @@ A local table `deliveries`, one row per `(message_id, agent_id)` intent:
 - Worker ticks every `MESH_DELIVERY_TICK` (default 2s), takes up to `n` oldest `queued` rows, tries
   each, and updates state in one statement per row.
 - Only terminal 4xx responses dead-letter (4xx except 408/409/429). Transient failures (transport
-  errors, 5xx, 408 timeout, 409 `SessionBusy` prompt conflict, 429 throttled) retry forever with
+  errors, 5xx, 408 timeout, 409 `ConflictError`/`SessionBusy` prompt conflicts, 429 throttled) retry forever with
   capped exponential backoff; each retry persists `retrying` and a future `next_at`
   (`schedule_retry`). Backoff is capped at 60s (and by `MESH_DELIVERY_MAX_BACKOFF`).
 - `admitted` is honest: it means *accepted by the server*, not *read by the agent*. There is no
@@ -144,7 +144,9 @@ delivery transitions to a notable state:
 |---|---|---|
 | 2xx admitted | `admitted` | Sent after `finish_delivery(Admitted)` succeeds. |
 | Terminal 4xx dead-lettered | `dead-lettered` | Terminal 4xx except 408/409/429; includes the error string. |
-| First transient failure | `retrying` | Sent once, when the persisted `attempts` was 0 before `schedule_retry`; later retries do not send another. |
+
+Receipts are sent only for `admitted` and `dead-lettered` transitions; transient retries
+(including the first `retrying` failure) do not emit receipts.
 
 Receipt rules:
 
@@ -165,14 +167,14 @@ Receipt rules:
     "event": "delivery_receipt",
     "in_reply_to": "<original msg id>",
     "recipient_agent": "<target agent id>",
-    "state": "admitted | retrying | dead-lettered",
+    "state": "admitted | dead-lettered",
     "attempts": 1,
     "error": "null or error string"
   }
   ```
 
 - Receipt `body`: `delivery receipt: message <id> to @<username> -> <state>`, plus
-  ` (attempts N: <error>)` for failed states.
+  ` (attempts N: <error>)` for the `dead-lettered` state.
 - The receipt is inserted locally and synced like any other message; the sender's node derives a
   normal delivery intent for it on apply. Receipt insert failures are logged and never fail the
   original delivery.
@@ -207,7 +209,7 @@ ops.
 |---|---|---|
 | OpenCode server down | intent stays `queued`/`retrying`, retries with backoff | that recipient only |
 | Session id changed | delivery terminal 4xx → `dead-lettered` | that recipient |
-| Session busy (`409 SessionBusy`) | transient; retried with backoff like 5xx | that recipient only |
+| Session busy or id conflict (`409 SessionBusy` / `ConflictError`) | transient; retried with backoff like 5xx (same-session retry is idempotent with the per-recipient id) | that recipient only |
 | Agent row stale (`node_id` wrong) | synced op corrects the row; future sends route right | that agent until next sync |
 | Peer offline | message sits in op-log; delivers when peer returns | remote recipients |
 | Body oversize | refused at ingest (`413`), never stored | sender only |

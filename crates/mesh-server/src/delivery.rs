@@ -9,8 +9,10 @@
 //! `MAX_BACKOFF`; the persisted `next_at` is respected by `due_deliveries`
 //! (including after a daemon restart). Only terminal 4xx responses dead-letter.
 //!
-//! Delivery receipts notify remote senders on notable transitions; transport
-//! failures also trigger a rate-limited best-effort OpenCode service start.
+//! Delivery receipts notify remote senders on terminal transitions only
+//! (`admitted` and `dead-lettered`); transient failures do not emit one.
+//! Transport failures also trigger a rate-limited best-effort OpenCode
+//! service start.
 
 mod autostart;
 mod receipt;
@@ -157,7 +159,7 @@ pub async fn run(state: Arc<AppState>) {
                     } else {
                         // Transient: retry forever with capped backoff.
                         // Persist `retrying` + next_at so restarts keep pacing.
-                        let first_failure = row.attempts == 0;
+                        // No receipt here: receipts are terminal-only.
                         let prev = gate.get(&key).map(|(_, b)| *b).unwrap_or_else(|| {
                             Duration::from_secs(1)
                         });
@@ -166,7 +168,7 @@ pub async fn run(state: Arc<AppState>) {
                         let next_at = Utc::now()
                             + chrono::Duration::from_std(backoff)
                                 .unwrap_or_else(|_| chrono::Duration::seconds(1));
-                        match state
+                        if let Err(e) = state
                             .store
                             .schedule_retry(
                                 &row.message_id,
@@ -176,19 +178,7 @@ pub async fn run(state: Arc<AppState>) {
                             )
                             .await
                         {
-                            Ok(()) if first_failure => {
-                                receipt::maybe_send_receipt(
-                                    &state,
-                                    env,
-                                    &agent,
-                                    "retrying",
-                                    row.attempts + 1,
-                                    Some(&error),
-                                )
-                                .await;
-                            }
-                            Ok(()) => {}
-                            Err(e) => tracing::warn!(err=%e, "schedule_retry failed"),
+                            tracing::warn!(err=%e, "schedule_retry failed");
                         }
                     }
                 }

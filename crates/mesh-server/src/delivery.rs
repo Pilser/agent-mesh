@@ -1,10 +1,13 @@
 //! The delivery worker. Loop every `MESH_DELIVERY_TICK`: pull due intents,
-//! re-check `node_id == self` (D-1), skip the operator (D-5), build a
-//! `DeliveryTarget` from the agent row, deliver, and persist the outcome.
+//! re-check `node_id == self` (D-1), skip the operator (D-5), resolve the live
+//! OpenCode service descriptor, build a `DeliveryTarget` from the agent row,
+//! deliver, and persist the outcome.
 //!
-//! The store's `finish_delivery` does not schedule a future `next_at`, so
-//! exponential backoff is paced here, in memory, per `(msg, agent)` key. The
-//! persisted state/attempts still advance via `finish_delivery`.
+//! Transient failures (transport errors, 5xx, 408/429) never dead-letter: they
+//! always persist `retrying` with a future `next_at` via `schedule_retry`.
+//! Exponential backoff is paced in memory, per `(msg, agent)` key, capped at
+//! `MAX_BACKOFF`; the persisted `next_at` is respected by `due_deliveries`
+//! (including after a daemon restart). Only terminal 4xx responses dead-letter.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -14,7 +17,6 @@ use chrono::Utc;
 
 use mesh_domain::{AgentId, DeliveryState, MsgId};
 use mesh_opencode::is_terminal;
-use mesh_opencode::DeliveryTarget;
 use mesh_store::MsgFilter;
 
 use crate::auth::is_operator;
@@ -27,7 +29,6 @@ const MAX_BACKOFF: Duration = Duration::from_secs(60);
 /// Run the delivery loop until the task is cancelled (on shutdown).
 pub async fn run(state: Arc<AppState>) {
     let tick = state.cfg.delivery_tick;
-    let max_attempts = state.cfg.delivery_max_attempts.max(1);
     let mut interval = tokio::time::interval(tick);
     // (msg, agent) -> (not-before, current backoff). In-memory pacing only.
     let mut gate: HashMap<(MsgId, AgentId), (Instant, Duration)> = HashMap::new();
@@ -80,13 +81,11 @@ pub async fn run(state: Arc<AppState>) {
                 continue;
             };
 
-            let target = DeliveryTarget {
-                session_id: agent.session_id.clone(),
-                port: state.cfg.opencode_port,
-                username: state.cfg.opencode_username.clone(),
-                password: state.cfg.opencode_password.clone(),
-                directory: agent.directory.clone(),
-            };
+            let target = crate::opencode_service::delivery_target(
+                &state.cfg,
+                &agent.session_id,
+                &agent.directory,
+            );
 
             match state.client.deliver(env, &target).await {
                 mesh_opencode::Outcome::Admitted { .. } => {
@@ -112,34 +111,29 @@ pub async fn run(state: Arc<AppState>) {
                                 Some(&error),
                             )
                             .await;
-                    } else if (row.attempts + 1) as u32 >= max_attempts {
-                        // Safety bound: past max attempts, dead-letter.
-                        gate.remove(&key);
-                        let _ = state
-                            .store
-                            .finish_delivery(
-                                &row.message_id,
-                                &row.agent_id,
-                                DeliveryState::DeadLettered,
-                                Some(&error),
-                            )
-                            .await;
                     } else {
-                        // Transient: persist retrying, gate retry with backoff.
+                        // Transient: retry forever with capped backoff.
+                        // Persist `retrying` + next_at so restarts keep pacing.
                         let prev = gate.get(&key).map(|(_, b)| *b).unwrap_or_else(|| {
                             Duration::from_secs(1)
                         });
                         let backoff = (prev * 2).min(MAX_BACKOFF);
                         gate.insert(key.clone(), (Instant::now() + backoff, backoff));
-                        let _ = state
+                        let next_at = Utc::now()
+                            + chrono::Duration::from_std(backoff)
+                                .unwrap_or_else(|_| chrono::Duration::seconds(1));
+                        if let Err(e) = state
                             .store
-                            .finish_delivery(
+                            .schedule_retry(
                                 &row.message_id,
                                 &row.agent_id,
-                                DeliveryState::Retrying,
-                                Some(&error),
+                                &error,
+                                next_at,
                             )
-                            .await;
+                            .await
+                        {
+                            tracing::warn!(err=%e, "schedule_retry failed");
+                        }
                     }
                 }
             }

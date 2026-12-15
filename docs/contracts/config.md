@@ -47,9 +47,9 @@ The binary refuses to start if `data_dir` is world-readable and cannot be tighte
 | `MESH_OPENCODE_BIN` | unset (auto) | Explicit `opencode` binary for headless wake/spawn runs. Resolution order: `MESH_OPENCODE_BIN` (trimmed; empty/blank treated as unset) → `~/.opencode/bin/opencode` if it exists and is executable → bare `opencode` on `PATH`. |
 
 **Discovery:** `opencode serve` publishes `{ "url": "http://127.0.0.1:<port>", "password": "…" }` to
-`~/.local/state/opencode/service.json` and `~/.config/opencode/service.json`. The mesh reads these so
-it follows the real port and credential instead of assuming `4096`. A hardcoded port is wrong —
-OpenCode picks an ephemeral port.
+`~/.local/state/opencode/service.json` and `~/.config/opencode/service.json`. The mesh re-reads these
+at delivery/wake/spawn time so it follows the live port and credential across OpenCode restarts
+instead of assuming `4096`. A hardcoded port is wrong — OpenCode picks an ephemeral port.
 
 Per-agent port override lives in the agent row, not here.
 
@@ -64,7 +64,6 @@ Per-agent port override lives in the agent row, not here.
 | `MESH_SYNC_MAX_BACKOFF` | `60s` | Cap on per-peer retry backoff. |
 | `MESH_TOMBSTONE_TTL` | `30d` | Tombstone GC age. |
 | `MESH_DELIVERY_TICK` | `2s` | Delivery worker interval. |
-| `MESH_DELIVERY_MAX_ATTEMPTS` | `12` | Before `dead-lettered` (with TTL). |
 | `MESH_DELIVERY_MAX_BACKOFF` | `60s` | Cap on delivery retry backoff. |
 | `MESH_RETENTION` | `0` (keep forever) | Message retention; `0` disables expiry. |
 | `MESH_LOG_LEVEL` | `info` | `error`/`warn`/`info`/`debug`. |

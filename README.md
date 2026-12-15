@@ -115,7 +115,9 @@ binary actually reads; the full contract is `docs/contracts/config.md`.
 | `OPENCODE_SERVER_PASSWORD` | **auto-discovered** | Unset ⇒ no auth header. |
 
 Both auto-discovered values come from `~/.local/state/opencode/service.json`,
-which `opencode serve` keeps current. Explicit env wins over discovery.
+which `opencode serve` keeps current. The file is re-read at delivery time so
+OpenCode restarts on a new port/password are picked up; explicit env wins over
+discovery.
 
 ### Behaviour
 
@@ -123,7 +125,6 @@ which `opencode serve` keeps current. Explicit env wins over discovery.
 |---|---|---|
 | `MESH_SYNC_TICK` | `15s` | Per-peer pull interval. |
 | `MESH_DELIVERY_TICK` | `2s` | Delivery worker interval. |
-| `MESH_DELIVERY_MAX_ATTEMPTS` | `12` | Attempts before `dead-lettered`. |
 | `MESH_LOG_LEVEL` | `info` | `error`/`warn`/`info`/`debug`. |
 
 ### Wake (headless execution) & interrupt

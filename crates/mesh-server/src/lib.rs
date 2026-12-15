@@ -11,6 +11,7 @@
 
 mod auth;
 mod delivery;
+mod opencode_service;
 mod respond;
 mod routes;
 mod serve;

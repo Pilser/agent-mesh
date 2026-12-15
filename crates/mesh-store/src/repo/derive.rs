@@ -35,6 +35,11 @@ pub(crate) async fn derive_remote_deliveries(
 ) -> Result<(), StoreError> {
     let candidates = recipient_set(conn, env).await?;
     for agent_id in candidates {
+        // invariant: D-2 — fan-out never echoes a message back to its sender;
+        // explicit targets to self (DM, Notification with recipient) still work.
+        if is_fanout(env) && agent_id == env.sender.agent_id {
+            continue;
+        }
         // invariant: D-1 — the operator is never delivered to (contract §1).
         if is_operator(&agent_id) {
             continue;
@@ -46,6 +51,16 @@ pub(crate) async fn derive_remote_deliveries(
         enqueue_under_guard(conn, &env.id, &agent_id).await?;
     }
     Ok(())
+}
+
+/// Whether the envelope fans out to a computed set of recipients rather than
+/// an explicit target. Fan-out classes never echo back to their own sender.
+fn is_fanout(env: &Envelope) -> bool {
+    match env.class {
+        MessageClass::Channel | MessageClass::Broadcast => true,
+        MessageClass::Notification => env.recipient.is_none(),
+        MessageClass::Dm => false,
+    }
 }
 
 /// Is `agent_id` a live agent hosted on this node?

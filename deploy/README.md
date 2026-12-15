@@ -84,7 +84,6 @@ README's "Environment variables" section.
 | `OPENCODE_SERVER_PASSWORD` | auto-discovered | Unset ⇒ no auth header. |
 | `MESH_SYNC_TICK` | `15s` | Per-peer pull interval. |
 | `MESH_DELIVERY_TICK` | `2s` | Delivery worker interval. |
-| `MESH_DELIVERY_MAX_ATTEMPTS` | `12` | Attempts before dead-letter. |
 | `MESH_LOG_LEVEL` | `info` | `error`/`warn`/`info`/`debug`. |
 | `MESH_WAKE_ENABLED` | `true` | May the node start headless runs. |
 | `MESH_WAKE_ONLY_FROM` | empty (any registered agent) | Comma list of ids/usernames/sessions allowed to wake; operator always may. |
@@ -99,8 +98,8 @@ README's "Environment variables" section.
 | `MESH_AGENT_ID` | unset | Default acting agent id for CLI/MCP. |
 
 OpenCode port/password are discovered from `~/.local/state/opencode/service.json`
-when unset; explicit env wins. Bools take only `true`/`false`/`1`/`0`, lists are
-comma-separated, durations use `s`/`m`/`h`/`d`.
+when unset and re-read at delivery time; explicit env wins. Bools take only
+`true`/`false`/`1`/`0`, lists are comma-separated, durations use `s`/`m`/`h`/`d`.
 
 Knobs that appear in `docs/contracts/config.md` but are **not yet wired into the
 binary** (documented, no effect today): `MESH_LOG_DIR`, `MESH_PUBLIC_URL`,

@@ -358,3 +358,94 @@ async fn invariant_p5_alias_backfill_heals_bare_agent_idempotently() {
     assert!(store.agent_by_username("gone-agent").await.unwrap().is_none());
     assert!(store.resolve_handle("ses_gone1").await.unwrap().is_none());
 }
+
+// invariant: D-2 — fan-out never echoes a message back to its own sender: a
+// sender subscribed to the channel gets no intent for its own message while
+// another local subscriber does (and same for broadcast).
+#[tokio::test]
+async fn invariant_d2_fanout_skips_sender_but_still_delivers_other_locals() {
+    let dir = temp_dir("derive-no-echo");
+    let store = MeshStore::open(&dir.join("db.sqlite")).await.unwrap();
+    let sender = store
+        .register_identity("Sender Bot", "ses_sender1", "/agent", "repo", None, "demo")
+        .await
+        .unwrap();
+    let other = store
+        .register_identity("Other Bot", "ses_other1", "/agent", "repo", None, "demo")
+        .await
+        .unwrap();
+
+    let now = Utc::now();
+    let ch = Channel {
+        id: ChannelId::mint(),
+        slug: "no-echo".into(),
+        name: "No Echo".into(),
+        description: "demo".into(),
+        creator_agent: sender.agent_id.clone(),
+        created_at: now,
+        archived: false,
+        deleted: false,
+        updated_at: now,
+    };
+    store.apply_local_channel(&ch).await.unwrap();
+    store
+        .apply_local_subscription(&sender.agent_id, &ch.id)
+        .await
+        .unwrap();
+    store
+        .apply_local_subscription(&other.agent_id, &ch.id)
+        .await
+        .unwrap();
+
+    let mut env = envelope(MessageClass::Channel, None, Some(ch.slug.clone()));
+    env.sender.agent_id = sender.agent_id.clone();
+    env.sender.agent_key = sender.agent_key.clone();
+    env.sender.node_id = sender.node_id.clone();
+    assert!(store.apply_remote_op(&op_for_envelope(&env)).await.unwrap());
+    assert_eq!(
+        agents_for(&store, &env.id).await,
+        vec![other.agent_id.clone()],
+        "only the other local subscriber is delivered to"
+    );
+
+    let mut broadcast = envelope(MessageClass::Broadcast, None, None);
+    broadcast.sender.agent_id = sender.agent_id.clone();
+    broadcast.sender.agent_key = sender.agent_key.clone();
+    broadcast.sender.node_id = sender.node_id.clone();
+    assert!(store.apply_remote_op(&op_for_envelope(&broadcast)).await.unwrap());
+    assert_eq!(
+        agents_for(&store, &broadcast.id).await,
+        vec![other.agent_id.clone()],
+        "broadcast skips the sender too"
+    );
+}
+
+// invariant: D-2 — explicit targets to self are preserved: a DM to self (and
+// a Notification with an explicit recipient of self) still derives an intent.
+#[tokio::test]
+async fn invariant_d2_explicit_dm_and_targeted_notification_to_self_still_deliver() {
+    let dir = temp_dir("derive-self-target");
+    let store = MeshStore::open(&dir.join("db.sqlite")).await.unwrap();
+    let sender = store
+        .register_identity("Self Bot", "ses_self1", "/agent", "repo", None, "demo")
+        .await
+        .unwrap();
+
+    let mut dm = envelope(MessageClass::Dm, Some(sender.agent_id.clone()), None);
+    dm.sender.agent_id = sender.agent_id.clone();
+    dm.sender.agent_key = sender.agent_key.clone();
+    dm.sender.node_id = sender.node_id.clone();
+    assert!(store.apply_remote_op(&op_for_envelope(&dm)).await.unwrap());
+    assert_eq!(agents_for(&store, &dm.id).await, vec![sender.agent_id.clone()]);
+
+    let mut note = envelope(
+        MessageClass::Notification,
+        Some(sender.agent_id.clone()),
+        None,
+    );
+    note.sender.agent_id = sender.agent_id.clone();
+    note.sender.agent_key = sender.agent_key.clone();
+    note.sender.node_id = sender.node_id.clone();
+    assert!(store.apply_remote_op(&op_for_envelope(&note)).await.unwrap());
+    assert_eq!(agents_for(&store, &note.id).await, vec![sender.agent_id.clone()]);
+}

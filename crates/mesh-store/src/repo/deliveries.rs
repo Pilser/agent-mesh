@@ -75,6 +75,36 @@ impl MeshStore {
         Ok(())
     }
 
+    /// Transient delivery failure: persist Retrying with next_at = when to
+    /// retry. Bumps attempts and records the error; used for unbounded retries.
+    pub async fn schedule_retry(
+        &self,
+        msg: &MsgId,
+        agent: &AgentId,
+        err: &str,
+        next_at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), StoreError> {
+        let guard = self.lock().await;
+        let now = Utc::now();
+        guard
+            .execute(
+                "UPDATE deliveries \
+                 SET state = 'retrying', attempts = attempts + 1, last_error = ?1, \
+                     next_at = ?2, updated_at = ?3 \
+                 WHERE message_id = ?4 AND agent_id = ?5",
+                Params::Positional(vec![
+                    convert::txt(err),
+                    convert::ts(next_at),
+                    convert::ts(now),
+                    convert::txt(msg.as_str()),
+                    convert::txt(agent.as_str()),
+                ]),
+            )
+            .await
+            .map_err(StoreError::db)?;
+        Ok(())
+    }
+
     /// All delivery intents for one message, so a sender can ask "did it land?".
     pub async fn deliveries_for(
         &self,

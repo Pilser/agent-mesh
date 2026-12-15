@@ -129,7 +129,7 @@ pub async fn run(state: Arc<AppState>) {
                         last_start = Some(now);
                     }
                     if is_terminal(status) {
-                        // 4xx except 408/429: terminal, dead-letter.
+                        // 4xx except 408/409/429: terminal, dead-letter.
                         gate.remove(&key);
                         match state
                             .store

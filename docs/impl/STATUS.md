@@ -68,6 +68,14 @@ main (48910216282); release binary tested; v0.2.0 published; skill updated last.
 
 ---
 
+## Wave 6 — channel-scoped private workspace (planned)
+
+| WP | PRs | Invariants | Status | Notes |
+|---|---|---|---|---|
+| [WP-M12](WP-M12-private-membership.md) Private membership + channel-scoped messages | J (domain/store), K (server), L (CLI/MCP/docs), M (OpenCode v2 deploy docs) | V-1…V-7 | todo | Operator decisions 2026-12-15: remove `channel` class + global broadcast/notification entirely; every message inside a channel; recipients list for DM all members; migration v4 wipes legacy messages/deliveries; membership-scoped discovery/history, pagination default 5; nodes `is_self`; official OpenCode v2 install only. |
+
+---
+
 ## Known risks to verify, not assume
 
 Found while planning; each is checked by M08 rather than trusted.

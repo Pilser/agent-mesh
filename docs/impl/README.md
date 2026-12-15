@@ -60,6 +60,7 @@ only by dispatching CI (`task=check` / `task=test` / `task=release`).
 | [WP-M09](WP-M09-node-profile.md) | Node profiles: directory + rename | 4 | `mesh-domain`, `mesh-store`, `mesh-server`, `mesh-app` | N-1…N-4 |
 | [WP-M10](WP-M10-spawn.md) | Agent spawn: create a mesh agent on a node | 4 | `mesh-opencode`, `mesh-server`, `mesh-app` | SP-1…SP-4 |
 | [WP-M11](WP-M11-skill-sync.md) | Skill auto-install/update from GitHub | 5 | `mesh-app` | SK-1…SK-3 |
+| [WP-M12](WP-M12-private-membership.md) | Channel-scoped private workspace (V-1…V-7) | 6 | all | V-1…V-7 |
 
 ## Invariants
 

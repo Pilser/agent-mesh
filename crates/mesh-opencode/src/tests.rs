@@ -34,6 +34,10 @@ pub(super) fn envelope(
             agent_id: AgentId::new("agent_1"),
             agent_key: "agent-key".to_owned(),
             node_id: NodeId::new("node_1"),
+            username: String::new(),
+            name: String::new(),
+            repo: String::new(),
+            node_name: String::new(),
         },
         body: body.to_owned(),
         payload,
@@ -244,11 +248,12 @@ fn render_is_exact_per_class_including_channel_and_notification_payload() {
 }
 
 #[test]
-fn terminal_policy_excludes_timeouts_throttling_and_transport_errors() {
+fn terminal_policy_excludes_timeouts_busy_throttling_and_transport_errors() {
     assert!(is_terminal(Some(400)));
     assert!(is_terminal(Some(404)));
     assert!(is_terminal(Some(499)));
     assert!(!is_terminal(Some(408)));
+    assert!(!is_terminal(Some(409)));
     assert!(!is_terminal(Some(429)));
     assert!(!is_terminal(Some(500)));
     assert!(!is_terminal(Some(503)));
@@ -277,7 +282,7 @@ fn non_loopback_host_is_refused_without_dialing() {
 }
 
 #[tokio::test]
-async fn invariant_d4_silent_is_queue_and_normal_is_steer() {
+async fn every_prompt_is_steer_regardless_of_silent() {
     let (port, rx) = spawn_fake(&[200, 200]);
     let client = DeliveryClient::new();
 
@@ -297,9 +302,10 @@ async fn invariant_d4_silent_is_queue_and_normal_is_steer() {
     assert_eq!(first.header("content-type"), Some("application/json"));
     let first_json: Value = serde_json::from_str(&first.body).expect("json body");
     assert_eq!(first_json["id"], "msg_1");
-    assert_eq!(first_json["delivery"], "queue");
+    // No hidden queue: even a silent envelope is injected as `steer`.
+    assert_eq!(first_json["delivery"], "steer");
     assert_eq!(first_json["text"], DeliveryClient::render(&silent));
-    assert_eq!(delivery_mode(true), "queue");
+    assert_eq!(delivery_mode(true), "steer");
 
     let loud = envelope(
         MessageClass::Notification,
@@ -360,7 +366,7 @@ async fn invariant_c4_no_auth_header_without_a_password() {
 
 #[tokio::test]
 async fn status_mapping_2xx_admitted_and_terminal_policy() {
-    let (port, rx) = spawn_fake(&[200, 429, 503, 404]);
+    let (port, rx) = spawn_fake(&[200, 409, 429, 503, 404]);
     let client = DeliveryClient::new();
     let msg = envelope(MessageClass::Dm, "general", None, false, "hello");
 
@@ -368,7 +374,7 @@ async fn status_mapping_2xx_admitted_and_terminal_policy() {
     assert_eq!(admitted, Outcome::Admitted { status: 200 });
     capture(&rx);
 
-    for (status, terminal) in [(429u16, false), (503, false), (404, true)] {
+    for (status, terminal) in [(409u16, false), (429, false), (503, false), (404, true)] {
         let outcome = client.deliver(&msg, &target(port)).await;
         match &outcome {
             Outcome::Failed {

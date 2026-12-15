@@ -38,7 +38,7 @@ POST http://127.0.0.1:<port>/api/session/<session_id>/prompt
 Authorization: Basic <OPENCODE_SERVER_USERNAME>:<OPENCODE_SERVER_PASSWORD>   (only if password set)
 Content-Type: application/json
 
-{ "id": "<envelope id>", "text": "<rendered body>", "delivery": "<steer|queue>" }
+{ "id": "<envelope id>", "text": "<rendered body>", "delivery": "steer" }
 ```
 
 | Concern | Rule |
@@ -46,9 +46,9 @@ Content-Type: application/json
 | Host | **Loopback only.** `127.0.0.1`. Never a remote host. |
 | Port | **Auto-discovered** from `~/.local/state/opencode/service.json` (`config.md`); `MESH_OPENCODE_PORT` overrides. |
 | Auth | Basic, discovered from the same file; `OPENCODE_SERVER_PASSWORD` overrides. Username default `opencode`. |
-| Body | `id` is the envelope id (`msg_<ULID>`, matching OpenCode's message id shape), carried as the idempotency key so at-least-once retries never duplicate in OpenCode. `text` is the rendered message (§3). `delivery` maps from `silent` (§3). |
+| Body | `id` is the envelope id (`msg_<ULID>`, matching OpenCode's message id shape), carried as the idempotency key so at-least-once retries never duplicate in OpenCode. `text` is the rendered message (§3). `delivery` is always `steer` (§3); `silent` stays envelope metadata and never selects `queue`. |
 | Success | **Any 2xx** = `admitted`. V2 answers `200` with a body; the body is ignored. |
-| Failure | Non-2xx or transport error = the intent stays non-terminal and retries (§4). |
+| Failure | Non-2xx or transport error = the intent stays non-terminal and retries (§4), except terminal 4xx (§4). `409 SessionBusy` (OpenCode `SessionBusyErrorEncoded`, prompt conflicts with a running turn) is transient. |
 
 **What "admitted" means for a closed TUI (verified):** the OpenCode background server persists
 the prompt to the session store at send time regardless of whether the TUI/agent is attached.
@@ -80,10 +80,14 @@ Internal audit messages (spawn, bootstrap failure, interrupt) are channel-scoped
 shared channel exists the audit is skipped and logged rather than emitted as a
 global notification (WP-M12).
 
+Every delivered prompt uses `delivery: "steer"` — there is no hidden queue. The `silent` flag remains
+envelope metadata only and no longer changes the wire delivery mode; the old D-4 mapping
+(`silent:true → queue`) is superseded.
+
 | `silent` | `delivery` |
 |---|---|
 | `false` (default) | `steer` |
-| `true` | `queue` |
+| `true` | `steer` |
 
 A `notification` appends its payload after the body, in a fenced json block:
 
@@ -108,14 +112,15 @@ A local table `deliveries`, one row per `(message_id, agent_id)` intent:
 | `queued` | not yet admitted | retried by the worker with backoff |
 | `admitted` | a 2xx was seen | terminal (V2 gives no delivered/read signal) |
 | `retrying` | attempt failed, will retry | back to `queued` after backoff |
-| `dead-lettered` | terminal 4xx response (4xx except 408/429) | terminal |
-| `skipped` | `silent` delivered as history-only and accepted | terminal |
+| `dead-lettered` | terminal 4xx response (4xx except 408/409/429) | terminal |
+| `skipped` | reserved/legacy; `silent` is now delivered as `steer` like any other message | terminal |
 
 - Worker ticks every `MESH_DELIVERY_TICK` (default 2s), takes up to `n` oldest `queued` rows, tries
   each, and updates state in one statement per row.
-- Only terminal 4xx responses dead-letter. Transient failures (transport errors, 5xx, 408/429)
-  retry forever with capped exponential backoff; each retry persists `retrying` and a future
-  `next_at` (`schedule_retry`). Backoff is capped at 60s (and by `MESH_DELIVERY_MAX_BACKOFF`).
+- Only terminal 4xx responses dead-letter (4xx except 408/409/429). Transient failures (transport
+  errors, 5xx, 408 timeout, 409 `SessionBusy` prompt conflict, 429 throttled) retry forever with
+  capped exponential backoff; each retry persists `retrying` and a future `next_at`
+  (`schedule_retry`). Backoff is capped at 60s (and by `MESH_DELIVERY_MAX_BACKOFF`).
 - `admitted` is honest: it means *accepted by the server*, not *read by the agent*. There is no
   read receipt in v1.
 
@@ -138,7 +143,7 @@ delivery transitions to a notable state:
 | Trigger | Receipt `state` | Notes |
 |---|---|---|
 | 2xx admitted | `admitted` | Sent after `finish_delivery(Admitted)` succeeds. |
-| Terminal 4xx dead-lettered | `dead-lettered` | Includes the error string. |
+| Terminal 4xx dead-lettered | `dead-lettered` | Terminal 4xx except 408/409/429; includes the error string. |
 | First transient failure | `retrying` | Sent once, when the persisted `attempts` was 0 before `schedule_retry`; later retries do not send another. |
 
 Receipt rules:
@@ -202,6 +207,7 @@ ops.
 |---|---|---|
 | OpenCode server down | intent stays `queued`/`retrying`, retries with backoff | that recipient only |
 | Session id changed | delivery terminal 4xx → `dead-lettered` | that recipient |
+| Session busy (`409 SessionBusy`) | transient; retried with backoff like 5xx | that recipient only |
 | Agent row stale (`node_id` wrong) | synced op corrects the row; future sends route right | that agent until next sync |
 | Peer offline | message sits in op-log; delivers when peer returns | remote recipients |
 | Body oversize | refused at ingest (`413`), never stored | sender only |
@@ -214,8 +220,10 @@ ops.
   agent's hosting node.
 - **D-2** — the same message applied twice produces exactly one delivery intent per agent.
 - **D-3** — `admitted` is set only on a 2xx from the local OpenCode server; nothing else sets it.
-- **D-4** — a `silent` message is never delivered with `delivery: "steer"`.
+- **D-4 (revised, supersedes old queue mapping)** — every delivered prompt uses
+  `delivery: "steer"`, including `silent` messages; `silent` is envelope metadata only.
 
 > **Verified against a live OpenCode V2 server:** the `Session.Inbox.Delivery` enum is
 > `steer` and `queue` only. `wake` returns `400 InvalidRequestError`. `steer` inserts the
 > message into the conversation and wakes the agent; `queue` stores it without injecting.
+> Mesh never sends `queue`: all delivered messages are injected as `steer`.

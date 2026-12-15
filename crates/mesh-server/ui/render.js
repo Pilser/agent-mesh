@@ -198,7 +198,12 @@ function renderMessage(message) {
   /* The class tag and the source channel tag are always visible. */
   meta.appendChild(el('span', 'tag class ' + cls.replace(/[^a-z-]/g, ''), cls));
   meta.appendChild(el('span', 'tag source', 'source: ' + shown(message.channel, '—')));
-  meta.appendChild(el('span', 'who', shown(pick(message.sender, ['agent_key', 'agent_id'], 'unknown'), 'unknown')));
+  var sender = message.sender || {};
+  var senderLabel = shown(pick(sender, ['agent_key', 'agent_id'], 'unknown'), 'unknown');
+  if (sender.username) senderLabel = '@' + sender.username + ' · ' + senderLabel;
+  if (sender.name) senderLabel += ' (' + sender.name + ')';
+  if (sender.node_name) senderLabel += ' on ' + sender.node_name;
+  meta.appendChild(el('span', 'who', senderLabel));
   if (Array.isArray(message.recipients) && message.recipients.length) {
     meta.appendChild(el('span', 'tag', '→ ' + message.recipients.map(recipientText).join(', ')));
   }

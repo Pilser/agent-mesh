@@ -38,12 +38,13 @@ struct IdentityBody {
 
 /// Merge an identity update into an existing profile. Returns the merged
 /// profile and whether anything changed; `updated_at` is bumped to `now`
-/// only on a change. Identity fields (username/agent_id/agent_key/node_id/
-/// session_id) are never touched. Rules: directory/repo set when Some and
-/// non-empty after trim; description set whenever Some (even ""); model set
-/// when Some(non-empty), Some("") treated as None; name set when Some,
-/// non-empty and != "agent" — the CLI `register` defaults name to "agent",
-/// and that default must not clobber a real name on re-register.
+/// only on a change. Identity fields (username/agent_id/node_id/session_id)
+/// are never touched; `agent_key` is re-derived from `name`/`repo` when either
+/// changes. Rules: directory/repo set when Some and non-empty after trim;
+/// description set whenever Some (even ""); model set when Some(non-empty),
+/// Some("") treated as None; name set when Some, non-empty and != "agent" —
+/// the CLI `register` defaults name to "agent", and that default must not
+/// clobber a real name on re-register.
 fn merge_identity(
     existing: &AgentProfile,
     input: &IdentityBody,
@@ -78,6 +79,13 @@ fn merge_identity(
     if let Some(v) = input.name.as_deref().map(str::trim) {
         if !v.is_empty() && v != "agent" && v != merged.name {
             merged.name = v.to_owned();
+            changed = true;
+        }
+    }
+    if merged.name != existing.name || merged.repo != existing.repo {
+        let derived = mesh_domain::agent_key(&merged.name, &merged.repo);
+        if derived != merged.agent_key {
+            merged.agent_key = derived;
             changed = true;
         }
     }
@@ -137,11 +145,30 @@ pub async fn register(state: Arc<AppState>, req: Request<Incoming>) -> HttpRespo
             )
         }
     };
+    let mut profile = profile;
+    let existing = match state.store.get_agent(&profile.agent_id).await {
+        Ok(v) => v,
+        Err(_) => return respond::internal(),
+    };
+    // Full-profile upsert decision: when an existing agent changes its
+    // name/repo, re-derive `agent_key` (`slug(name)@slug(repo)`). An unchanged
+    // name/repo keeps a client-supplied key; create derives only when empty.
+    match &existing {
+        Some(old) if profile.name != old.name || profile.repo != old.repo => {
+            profile.agent_key = mesh_domain::agent_key(&profile.name, &profile.repo);
+        }
+        Some(old) if profile.agent_key.trim().is_empty() => {
+            profile.agent_key = old.agent_key.clone();
+        }
+        None if profile.agent_key.trim().is_empty() => {
+            profile.agent_key = mesh_domain::agent_key(&profile.name, &profile.repo);
+        }
+        _ => {}
+    }
     if let Err(e) = mesh_domain::validate_agent_key(&profile.agent_key) {
         return respond::from_domain(e);
     }
     // CR-001: derive the username when the profile does not carry a non-empty one.
-    let mut profile = profile;
     if profile.username.trim().is_empty() {
         let derived = match mesh_domain::derive_username(&profile.name, &profile.session_id) {
             Ok(u) => u,

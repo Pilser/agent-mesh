@@ -13,11 +13,11 @@ use hyper::body::Incoming;
 use hyper::{Request, StatusCode};
 use http_body_util::BodyExt;
 
-use mesh_domain::{AgentProfile, Envelope, MessageClass, MsgId, Sender};
+use mesh_domain::{AgentProfile, Envelope, MessageClass, MsgId};
 use mesh_opencode::Outcome;
 use serde::Deserialize;
 
-use crate::auth::caller_from_parts;
+use crate::auth::{caller_from_parts, sender_from_profile};
 use crate::respond::{self, HttpResponse};
 use crate::state::AppState;
 use crate::wake::WakeDecision;
@@ -184,11 +184,7 @@ async fn append_interrupt_notification(
             return Ok(());
         }
     };
-    let sender = Sender {
-        agent_id: requester.agent_id.clone(),
-        agent_key: requester.agent_key.clone(),
-        node_id: requester.node_id.clone(),
-    };
+    let sender = sender_from_profile(&state.store, requester).await;
     let env = Envelope {
         id: MsgId::mint(),
         class: MessageClass::Dm,

@@ -10,12 +10,14 @@ use hyper::{Request, StatusCode};
 
 use mesh_domain::{
     validate_body_size, validate_class_target, validate_payload_size, AgentId, Envelope,
-    MessageClass, MsgId, Sender,
+    MessageClass, MsgId,
 };
 use mesh_store::MsgFilter;
 use serde::Deserialize;
 
-use crate::auth::{caller_for, is_operator, Caller};
+use crate::auth::{
+    caller_for, is_operator, sender_by_agent_id, sender_from_profile, sender_operator, Caller,
+};
 use crate::respond::{self, HttpResponse};
 use crate::state::{AppState, OPERATOR_AGENT_ID};
 use crate::wake::WakeDecision;
@@ -131,17 +133,12 @@ pub async fn send(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse 
             },
             Err(_) => return respond::internal(),
         };
-        Sender {
-            agent_id: agent.agent_id.clone(),
-            agent_key: agent.agent_key.clone(),
-            node_id: agent.node_id.clone(),
-        }
+        sender_from_profile(&state.store, &agent).await
     } else {
         // Fall back to X-Agent-Id / operator (UI + older clients).
-        Sender {
-            agent_id: fallback_caller.agent_id.clone(),
-            agent_key: fallback_caller.agent_key.clone(),
-            node_id: fallback_caller.node_id.clone(),
+        match sender_by_agent_id(&state.store, &fallback_caller.agent_id).await {
+            Some(sender) => sender,
+            None => sender_operator(&state.store).await,
         }
     };
 

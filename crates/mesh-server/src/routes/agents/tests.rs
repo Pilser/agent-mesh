@@ -79,6 +79,7 @@ fn merge_sets_directory_and_repo_and_preserves_when_absent_or_blank() {
     assert!(changed);
     assert_eq!(m.directory, "/new");
     assert_eq!(m.repo, "new-repo");
+    assert_eq!(m.agent_key, "real-name@new-repo");
     assert_eq!(m.updated_at, now);
 
     let (m, changed) = merge_identity(
@@ -89,6 +90,7 @@ fn merge_sets_directory_and_repo_and_preserves_when_absent_or_blank() {
     assert!(!changed);
     assert_eq!(m.directory, "/old");
     assert_eq!(m.repo, "old-repo");
+    assert_eq!(m.agent_key, "key1");
 }
 
 #[test]
@@ -118,6 +120,35 @@ fn merge_name_agent_default_does_not_clobber_real_name_updates() {
     );
     assert!(changed);
     assert_eq!(m.name, "New Name");
+    assert_eq!(m.agent_key, "new-name@old-repo");
+}
+
+#[test]
+fn merge_recomputes_agent_key_on_name_or_repo_change() {
+    let now = ts("2026-01-02T00:00:00Z");
+    // Name and repo update: key becomes slug(name)@slug(repo).
+    let (m, changed) = merge_identity(
+        &base_profile(),
+        &body(Some("Mesh Builder"), None, Some("agent-mesh"), None, None),
+        now,
+    );
+    assert!(changed);
+    assert_eq!(m.agent_key, "mesh-builder@agent-mesh");
+
+    // Repo-only change re-derives from the current name and new repo.
+    let (m, changed) = merge_identity(
+        &base_profile(),
+        &body(None, None, Some("New Repo"), None, None),
+        now,
+    );
+    assert!(changed);
+    assert_eq!(m.agent_key, "real-name@new-repo");
+
+    // whoami-only (all profile fields absent) leaves the existing key alone.
+    let existing = base_profile();
+    let (m, changed) = merge_identity(&existing, &body(None, None, None, None, None), now);
+    assert!(!changed);
+    assert_eq!(m.agent_key, existing.agent_key);
 }
 
 #[test]

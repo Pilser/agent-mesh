@@ -24,6 +24,7 @@ use super::{
     validate_spawn_fields, CreatorRef, SpawnBody,
 };
 use super::audit::{notify_bootstrap_failure, pick_audit_channel};
+use crate::auth::sender_from_profile;
 use crate::respond::{self, HttpResponse};
 use crate::routes::nodes::display_name;
 use crate::state::AppState;
@@ -226,6 +227,7 @@ pub(super) async fn execute_spawn(
         state.wake.start_prompt(&profile, &prompt),
         WakeDecision::Started
     );
+    let spawned_sender = sender_from_profile(&state.store, &profile).await;
     // Bootstrap watcher (see module docs): only when the run started and
     // there is an agent creator to notify (the operator has none).
     if started && creator.agent_id.is_some() {
@@ -233,11 +235,7 @@ pub(super) async fn execute_spawn(
             Arc::clone(state),
             target.clone(),
             creator.clone(),
-            Sender {
-                agent_id: profile.agent_id.clone(),
-                agent_key: profile.agent_key.clone(),
-                node_id: profile.node_id.clone(),
-            },
+            spawned_sender.clone(),
             profile.username.clone(),
             session_id.clone(),
             body.channel.clone(),
@@ -249,11 +247,7 @@ pub(super) async fn execute_spawn(
     // failure is logged and does not turn the response into a 500. WP-M12:
     // channel-scoped DM only, skipped when no shared channel exists.
     if let Some(creator_id) = &creator.agent_id {
-        let sender = Sender {
-            agent_id: profile.agent_id.clone(),
-            agent_key: profile.agent_key.clone(),
-            node_id: profile.node_id.clone(),
-        };
+        let sender = spawned_sender;
         match pick_audit_channel(
             state,
             &profile.agent_id,

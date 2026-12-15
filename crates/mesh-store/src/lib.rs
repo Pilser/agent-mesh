@@ -20,6 +20,8 @@ mod tests;
 #[cfg(test)]
 mod tests_derivation;
 #[cfg(test)]
+mod tests_legacy_ops;
+#[cfg(test)]
 mod tests_migration;
 #[cfg(test)]
 mod tests_retry;

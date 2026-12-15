@@ -20,11 +20,22 @@ pub enum MessageClass {
 }
 
 /// The sender is carried from the sending node; it is never synthesized.
+/// `username`/`name`/`repo` are copied from the agent profile and `node_name`
+/// from the hosting node profile. They default to empty strings so envelopes
+/// persisted before enrichment (v0.4.0) still deserialize.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sender {
     pub agent_id: AgentId,
     pub agent_key: String,
     pub node_id: NodeId,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub repo: String,
+    #[serde(default)]
+    pub node_name: String,
 }
 
 /// Every stored, synced, delivered, and displayed message has this shape.

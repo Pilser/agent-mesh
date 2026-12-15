@@ -11,7 +11,7 @@ use chrono::Utc;
 use mesh_domain::{AgentId, Envelope, MessageClass, MsgId, NodeId, Sender};
 use serde_json::{json, Value};
 
-use super::client::{delivery_mode, endpoint_url};
+use super::client::{delivery_mode, endpoint_url, prompt_id};
 use super::{is_terminal, DeliveryClient, DeliveryTarget, Outcome};
 
 pub(super) fn envelope(
@@ -301,7 +301,7 @@ async fn every_prompt_is_steer_regardless_of_silent() {
     assert_eq!(first.request_line, "POST /api/session/sess_1/prompt HTTP/1.1");
     assert_eq!(first.header("content-type"), Some("application/json"));
     let first_json: Value = serde_json::from_str(&first.body).expect("json body");
-    assert_eq!(first_json["id"], "msg_1");
+    assert_eq!(first_json["id"], prompt_id("msg_1", "sess_1"));
     // No hidden queue: even a silent envelope is injected as `steer`.
     assert_eq!(first_json["delivery"], "steer");
     assert_eq!(first_json["text"], DeliveryClient::render(&silent));
@@ -320,7 +320,7 @@ async fn every_prompt_is_steer_regardless_of_silent() {
     ));
     let second = capture(&rx);
     let second_json: Value = serde_json::from_str(&second.body).expect("json body");
-    assert_eq!(second_json["id"], "msg_1");
+    assert_eq!(second_json["id"], prompt_id("msg_1", "sess_1"));
     assert_eq!(second_json["delivery"], "steer");
     assert_eq!(second_json["text"], DeliveryClient::render(&loud));
     assert_eq!(delivery_mode(false), "steer");

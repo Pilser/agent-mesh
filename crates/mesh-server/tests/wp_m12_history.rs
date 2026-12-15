@@ -97,14 +97,15 @@ async fn history_visibility_pagination_and_single_get() {
     )
     .await;
     assert_eq!(s, 422);
-    let (s, bounded) = get(
+    let (s, all_visible) = get(
         &client,
         &format!("{url}&limit=500"),
         Some(&alice.agent_id),
     )
     .await;
     assert_eq!(s, 200);
-    assert_eq!(bounded["messages"].as_array().unwrap().len(), 5);
+    assert_eq!(all_visible["messages"].as_array().unwrap().len(), 7);
+    assert!(all_visible["next"].is_null());
     live.handle.abort();
 }
 

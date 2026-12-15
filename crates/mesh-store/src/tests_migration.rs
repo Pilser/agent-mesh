@@ -63,6 +63,7 @@ async fn invariant_v6_fresh_db_has_recipients_column_and_version_4() {
 #[tokio::test]
 async fn invariant_v6_migration_from_v3_wipes_legacy_messages_and_deliveries() {
     let dir = temp_dir("v4-migrate");
+    std::fs::create_dir_all(&dir).unwrap();
     let db_path = dir.join("db.sqlite");
 
     {

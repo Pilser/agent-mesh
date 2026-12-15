@@ -76,6 +76,14 @@ main (48910216282); release binary tested; v0.2.0 published; skill updated last.
 
 ---
 
+## Wave 6 — channel-scoped private workspace (done)
+
+| WP | PRs | Invariants | Status | Notes |
+|---|---|---|---|---|
+| [WP-M12](WP-M12-private-membership.md)  solutions Private membership + channel-scoped messages | PR #25 | V-1…V-7 | done | v0.4.0 breaking release: channel class removed, migration v4 wipes legacy messages/deliveries; membership-scoped discovery/history, pagination default 5, recipients mult, nodes is_self, channel-scoped receipts/audits. CI check + domain/store/opencode/server/app tests green; isolated smoke passed. Skill 0.4.0. |
+
+---
+
 ## Known risks to verify, not assume
 
 Found while planning; each is checked by M08 rather than trusted.

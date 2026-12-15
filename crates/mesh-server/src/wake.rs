@@ -190,15 +190,14 @@ impl WakeManager {
         self.client.interrupt(&t).await
     }
 
-    /// Build the `DeliveryTarget` for an agent from node config.
+    /// Build the `DeliveryTarget` for an agent from node config (re-reading
+    /// live OpenCode discovery each time).
     pub fn delivery_target(&self, agent: &AgentProfile) -> DeliveryTarget {
-        DeliveryTarget {
-            session_id: agent.session_id.clone(),
-            port: self.cfg.opencode_port,
-            username: self.cfg.opencode_username.clone(),
-            password: self.cfg.opencode_password.clone(),
-            directory: agent.directory.clone(),
-        }
+        crate::opencode_service::delivery_target(
+            &self.cfg,
+            &agent.session_id,
+            &agent.directory,
+        )
     }
 }
 
@@ -277,10 +276,11 @@ mod tests {
             secret: Some("s".into()),
             ui_dir: "/nonexistent-ui".into(),
             delivery_tick: Duration::from_secs(3600),
-            delivery_max_attempts: 100,
             opencode_port: 4096,
+            opencode_port_explicit: false,
             opencode_username: "opencode".into(),
             opencode_password: None,
+            opencode_password_explicit: false,
             opencode_bin: None,
             wake_enabled: true,
             wake_only_from: vec!["agent_ok".into()],

@@ -26,14 +26,18 @@ pub struct ServerConfig {
     pub ui_dir: PathBuf,
     /// Delivery worker tick (`MESH_DELIVERY_TICK`).
     pub delivery_tick: Duration,
-    /// Max attempts before dead-lettering (`MESH_DELIVERY_MAX_ATTEMPTS`).
-    pub delivery_max_attempts: u32,
     /// Local OpenCode V2 server port (`MESH_OPENCODE_PORT`).
     pub opencode_port: u16,
+    /// Whether `MESH_OPENCODE_PORT` was set explicitly (wins over live
+    /// discovery; otherwise boot/live values are followed).
+    pub opencode_port_explicit: bool,
     /// OpenCode Basic-auth username (`OPENCODE_SERVER_USERNAME`).
     pub opencode_username: String,
     /// OpenCode Basic-auth password (`OPENCODE_SERVER_PASSWORD`); None = no header.
     pub opencode_password: Option<String>,
+    /// Whether `OPENCODE_SERVER_PASSWORD` was set explicitly (wins over live
+    /// discovery; otherwise boot/live values are followed).
+    pub opencode_password_explicit: bool,
     /// Explicit `opencode` binary for headless wake/spawn runs
     /// (`MESH_OPENCODE_BIN`); None = auto-resolve
     /// (`~/.opencode/bin/opencode` if executable, else `opencode` on PATH).

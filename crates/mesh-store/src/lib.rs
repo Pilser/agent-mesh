@@ -19,3 +19,5 @@ pub use repo::identity::{ResolvedAgent, ResolvedAgentKind};
 mod tests;
 #[cfg(test)]
 mod tests_derivation;
+#[cfg(test)]
+mod tests_retry;

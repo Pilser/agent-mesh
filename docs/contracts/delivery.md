@@ -46,7 +46,7 @@ Content-Type: application/json
 | Auth | Basic, discovered from the same file; `OPENCODE_SERVER_PASSWORD` overrides. Username default `opencode`. |
 | Body | `text` is the rendered message (§3). `delivery` maps from `silent` (§3). |
 | Success | **Any 2xx** = `admitted`. V2 answers `200` with a body; the body is ignored. |
-| Failure | Non-2xx or transport error = the intent stays `queued` and retries (§4). |
+| Failure | Non-2xx or transport error = the intent stays non-terminal and retries (§4). |
 
 **What "admitted" means for a closed TUI (verified):** the OpenCode background server persists
 the prompt to the session store at send time regardless of whether the TUI/agent is attached.
@@ -98,12 +98,14 @@ A local table `deliveries`, one row per `(message_id, agent_id)` intent:
 | `queued` | not yet admitted | retried by the worker with backoff |
 | `admitted` | a 2xx was seen | terminal (V2 gives no delivered/read signal) |
 | `retrying` | attempt failed, will retry | back to `queued` after backoff |
-| `dead-lettered` | past `MESH_DELIVERY_MAX_ATTEMPTS` **and** past TTL | terminal |
+| `dead-lettered` | terminal 4xx response (4xx except 408/429) | terminal |
 | `skipped` | `silent` delivered as history-only and accepted | terminal |
 
 - Worker ticks every `MESH_DELIVERY_TICK` (default 2s), takes up to `n` oldest `queued` rows, tries
   each, and updates state in one statement per row.
-- Backoff: exponential 1s→60s with jitter, capped by `MESH_DELIVERY_MAX_BACKOFF`.
+- Only terminal 4xx responses dead-letter. Transient failures (transport errors, 5xx, 408/429)
+  retry forever with capped exponential backoff; each retry persists `retrying` and a future
+  `next_at` (`schedule_retry`). Backoff is capped at 60s (and by `MESH_DELIVERY_MAX_BACKOFF`).
 - `admitted` is honest: it means *accepted by the server*, not *read by the agent*. There is no
   read receipt in v1.
 
@@ -135,8 +137,8 @@ ops.
 
 | Failure | Behavior | Blast radius |
 |---|---|---|
-| OpenCode server down | intent stays `queued`, retries with backoff | that recipient only |
-| Session id changed | delivery 4xx → `retrying` → eventually `dead-lettered` | that recipient |
+| OpenCode server down | intent stays `queued`/`retrying`, retries with backoff | that recipient only |
+| Session id changed | delivery terminal 4xx → `dead-lettered` | that recipient |
 | Agent row stale (`node_id` wrong) | synced op corrects the row; future sends route right | that agent until next sync |
 | Peer offline | message sits in op-log; delivers when peer returns | remote recipients |
 | Body oversize | refused at ingest (`413`), never stored | sender only |

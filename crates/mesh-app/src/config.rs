@@ -29,12 +29,13 @@ pub struct MeshConfig {
     pub secret: Option<String>,
     pub ui_token: Option<String>,
     pub opencode_port: u16,
+    pub opencode_port_explicit: bool,
     pub opencode_username: String,
     pub opencode_password: Option<String>,
+    pub opencode_password_explicit: bool,
     pub opencode_bin: Option<String>,
     pub sync_tick: Duration,
     pub delivery_tick: Duration,
-    pub delivery_max_attempts: u32,
     pub log_level: String,
     // Wake policy (CR-002 A): node-policy, never sender-set.
     pub wake_enabled: bool,
@@ -92,7 +93,9 @@ pub fn load() -> Result<MeshConfig, ConfigError> {
     // service.json). Prefer that over a hardcoded port so the mesh follows the
     // server across restarts. Explicit env vars still win.
     let discovered = discover_opencode();
-    let opencode_port = match env("MESH_OPENCODE_PORT") {
+    let opencode_port_env = env("MESH_OPENCODE_PORT");
+    let opencode_port_explicit = opencode_port_env.is_some();
+    let opencode_port = match opencode_port_env {
         Some(v) => parse_num(&v, "MESH_OPENCODE_PORT")?,
         None => discovered
             .as_ref()
@@ -101,17 +104,14 @@ pub fn load() -> Result<MeshConfig, ConfigError> {
     };
     let opencode_username =
         env("OPENCODE_SERVER_USERNAME").unwrap_or_else(|| "opencode".to_owned());
-    let opencode_password = env("OPENCODE_SERVER_PASSWORD")
-        .filter(|p| !p.trim().is_empty())
-        .or_else(|| discovered.and_then(|d| d.password));
+    let opencode_password_env = env("OPENCODE_SERVER_PASSWORD").filter(|p| !p.trim().is_empty());
+    let opencode_password_explicit = opencode_password_env.is_some();
+    let opencode_password =
+        opencode_password_env.or_else(|| discovered.and_then(|d| d.password));
     // Explicit headless-run binary; unset/blank = auto-resolve in wake.rs.
     let opencode_bin = opencode_bin_env(env("MESH_OPENCODE_BIN"));
     let sync_tick = duration_env("MESH_SYNC_TICK", Duration::from_secs(15))?;
     let delivery_tick = duration_env("MESH_DELIVERY_TICK", Duration::from_secs(2))?;
-    let delivery_max_attempts = env("MESH_DELIVERY_MAX_ATTEMPTS")
-        .map(|v| parse_num(&v, "MESH_DELIVERY_MAX_ATTEMPTS"))
-        .transpose()?
-        .unwrap_or(12);
 
     // CR-002 A: wake policy.
     let wake_enabled = bool_env("MESH_WAKE_ENABLED", true)?;
@@ -146,12 +146,13 @@ pub fn load() -> Result<MeshConfig, ConfigError> {
         secret,
         ui_token: env("MESH_UI_TOKEN"),
         opencode_port,
+        opencode_port_explicit,
         opencode_username,
         opencode_password,
+        opencode_password_explicit,
         opencode_bin,
         sync_tick,
         delivery_tick,
-        delivery_max_attempts,
         log_level: env("MESH_LOG_LEVEL").unwrap_or_else(|| "info".into()),
         wake_enabled,
         wake_only_from,

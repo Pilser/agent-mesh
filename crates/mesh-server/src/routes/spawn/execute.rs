@@ -126,13 +126,11 @@ pub(super) async fn execute_spawn(
     // SP-1: mint the id, create the top-level session (no parentID anywhere).
     let minted = SessionId::mint();
     let session_id = minted.as_str().to_owned();
-    let target = DeliveryTarget {
-        session_id: session_id.clone(),
-        port: state.cfg.opencode_port,
-        username: state.cfg.opencode_username.clone(),
-        password: state.cfg.opencode_password.clone(),
-        directory: directory_str.clone(),
-    };
+    let target = crate::opencode_service::delivery_target(
+        &state.cfg,
+        &session_id,
+        &directory_str,
+    );
     let by = creator
         .agent_id
         .as_ref()

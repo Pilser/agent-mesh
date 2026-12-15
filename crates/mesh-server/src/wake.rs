@@ -235,7 +235,7 @@ pub(crate) fn resolve_opencode_bin(
 
 /// Real-fs probe for the `~/.opencode/bin/opencode` candidate: the path
 /// exists and (on Unix) has at least one execute bit set.
-fn is_executable_file(path: &Path) -> bool {
+pub(crate) fn is_executable_file(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

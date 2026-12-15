@@ -19,10 +19,23 @@ pub struct DeliveryClient {
 }
 
 /// The JSON body of `POST /api/session/{id}/prompt`.
+///
+/// `id` is the envelope id, used as OpenCode's message idempotency key so
+/// at-least-once retries return the original item instead of duplicating it.
 #[derive(Debug, Serialize)]
-struct PromptBody<'a> {
+pub(crate) struct PromptBody<'a> {
+    id: &'a str,
     text: String,
     delivery: &'a str,
+}
+
+/// Build the prompt body from one envelope. Pure; retries serialize the same `id`.
+pub(crate) fn prompt_body(env: &Envelope) -> PromptBody<'_> {
+    PromptBody {
+        id: env.id.as_str(),
+        text: DeliveryClient::render(env),
+        delivery: delivery_mode(env.silent),
+    }
 }
 
 impl DeliveryClient {
@@ -49,10 +62,7 @@ impl DeliveryClient {
             Err(error) => return Outcome::Failed { status: None, error },
         };
 
-        let body = PromptBody {
-            text: Self::render(env),
-            delivery: delivery_mode(env.silent),
-        };
+        let body = prompt_body(env);
 
         let request = self.http.post(url).json(&body);
         let request = self.basic_auth_request(request, t);

@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use super::client::{delivery_mode, endpoint_url};
 use super::{is_terminal, DeliveryClient, DeliveryTarget, Outcome};
 
-fn envelope(
+pub(super) fn envelope(
     class: MessageClass,
     channel: Option<&str>,
     payload: Option<Value>,
@@ -299,6 +299,7 @@ async fn invariant_d4_silent_is_queue_and_normal_is_steer() {
     assert_eq!(first.request_line, "POST /api/session/sess_1/prompt HTTP/1.1");
     assert_eq!(first.header("content-type"), Some("application/json"));
     let first_json: Value = serde_json::from_str(&first.body).expect("json body");
+    assert_eq!(first_json["id"], "msg_1");
     assert_eq!(first_json["delivery"], "queue");
     assert_eq!(first_json["text"], DeliveryClient::render(&silent));
     assert_eq!(delivery_mode(true), "queue");
@@ -316,6 +317,7 @@ async fn invariant_d4_silent_is_queue_and_normal_is_steer() {
     ));
     let second = capture(&rx);
     let second_json: Value = serde_json::from_str(&second.body).expect("json body");
+    assert_eq!(second_json["id"], "msg_1");
     assert_eq!(second_json["delivery"], "steer");
     assert_eq!(second_json["text"], DeliveryClient::render(&loud));
     assert_eq!(delivery_mode(false), "steer");

@@ -1,12 +1,20 @@
 //! Live OpenCode service discovery. `opencode serve` publishes the running
-//! server's URL and password to `~/.local/state/opencode/service.json` (and
-//! `~/.config/opencode/service.json`). Reading it at delivery/wake/spawn time
-//! lets the mesh follow OpenCode across restarts onto a new port/password.
+//! server's URL and password to `<state>/opencode/service.json`; like
+//! OpenCode itself, the state dir is `$XDG_STATE_HOME` when non-empty, else
+//! `$HOME/.local/state` (the config/legacy dir is `$XDG_CONFIG_HOME` when
+//! non-empty, else `$HOME/.config`). Versioned channel files
+//! `service-<channel>.json` in the state dir are later fallbacks.
+//!
+//! On this machine `XDG_STATE_HOME` is unset, so the path resolves to
+//! `/data/home/.local/state/opencode/service.json` (verified to exist).
+//!
+//! Reading it at delivery/wake/spawn time lets the mesh follow OpenCode across
+//! restarts onto a new port/password.
 //!
 //! Precedence (config.md §3): explicit env (`MESH_OPENCODE_PORT` /
 //! `OPENCODE_SERVER_PASSWORD`) > live discovery > boot-resolved config value.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use mesh_opencode::DeliveryTarget;
 
@@ -47,14 +55,79 @@ pub fn discover_from_paths(paths: &[PathBuf]) -> Option<DiscoveredService> {
     None
 }
 
-/// Discover the live OpenCode service from `$HOME` (`~/.local/state/opencode/
-/// service.json`, then `~/.config/opencode/service.json`).
+/// Build the ordered candidate paths for live discovery. The state dir comes
+/// from `XDG_STATE_HOME` (non-empty) or `$HOME/.local/state`; its `service.json`
+/// is first, followed by any `service-*.json` channel files sorted by filename.
+/// The config dir (`XDG_CONFIG_HOME` or `$HOME/.config`) is the last fallback.
+/// Empty/whitespace env values are ignored. Pure apart from the injected
+/// directory lister, so tests need no real filesystem.
+pub fn service_paths_with(
+    xdg_state: Option<&str>,
+    xdg_config: Option<&str>,
+    home: Option<&str>,
+    list_dir: impl Fn(&Path) -> Vec<PathBuf>,
+) -> Vec<PathBuf> {
+    fn nonempty(v: &str) -> bool {
+        !v.trim().is_empty()
+    }
+    let home = home.filter(|h| nonempty(h)).map(PathBuf::from);
+    let state_base = xdg_state
+        .filter(|s| nonempty(s))
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|h| h.join(".local").join("state")));
+
+    let mut paths = Vec::new();
+    if let Some(base) = state_base {
+        let dir = base.join("opencode");
+        paths.push(dir.join("service.json"));
+        let mut channels: Vec<PathBuf> = list_dir(&dir)
+            .into_iter()
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.starts_with("service-") && n.ends_with(".json"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        channels.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+        paths.extend(channels);
+    }
+
+    if let Some(base) = xdg_config
+        .filter(|c| nonempty(c))
+        .map(PathBuf::from)
+        .or_else(|| home.map(|h| h.join(".config")))
+    {
+        paths.push(base.join("opencode").join("service.json"));
+    }
+    paths
+}
+
+fn list_dir_paths(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Discover the live OpenCode service using OpenCode's own path rule:
+/// `$XDG_STATE_HOME/opencode/service.json` (else `$HOME/.local/state/...`),
+/// then sorted `service-*.json` channel files in that dir, then
+/// `$XDG_CONFIG_HOME/opencode/service.json` (else `$HOME/.config/...`).
 pub fn discover_live() -> Option<DiscoveredService> {
-    let home = std::env::var("HOME").ok()?;
-    let paths = [
-        PathBuf::from(&home).join(".local/state/opencode/service.json"),
-        PathBuf::from(&home).join(".config/opencode/service.json"),
-    ];
+    let xdg_state = std::env::var("XDG_STATE_HOME").ok();
+    let xdg_config = std::env::var("XDG_CONFIG_HOME").ok();
+    let home = std::env::var("HOME").ok();
+    let paths = service_paths_with(
+        xdg_state.as_deref(),
+        xdg_config.as_deref(),
+        home.as_deref(),
+        list_dir_paths,
+    );
     discover_from_paths(&paths)
 }
 
@@ -216,5 +289,105 @@ mod tests {
             resolve_with(4096, &boot_pw, false, false, live.as_ref()),
             (4096, Some("boot-pw".into()))
         );
+    }
+
+    #[test]
+    fn xdg_state_home_wins_over_home() {
+        let paths = service_paths_with(
+            Some("/xdg/state"),
+            None,
+            Some("/home/u"),
+            |_| Vec::new(),
+        );
+        assert_eq!(
+            paths,
+            vec![
+                PathBuf::from("/xdg/state/opencode/service.json"),
+                PathBuf::from("/home/u/.config/opencode/service.json"),
+            ]
+        );
+    }
+
+    #[test]
+    fn xdg_config_home_wins_over_home() {
+        let paths = service_paths_with(
+            Some("/xdg/state"),
+            Some("/xdg/config"),
+            Some("/home/u"),
+            |_| Vec::new(),
+        );
+        assert_eq!(
+            paths,
+            vec![
+                PathBuf::from("/xdg/state/opencode/service.json"),
+                PathBuf::from("/xdg/config/opencode/service.json"),
+            ]
+        );
+    }
+
+    #[test]
+    fn no_xdg_falls_back_to_home() {
+        let paths = service_paths_with(None, None, Some("/home/u"), |_| Vec::new());
+        assert_eq!(
+            paths,
+            vec![
+                PathBuf::from("/home/u/.local/state/opencode/service.json"),
+                PathBuf::from("/home/u/.config/opencode/service.json"),
+            ]
+        );
+    }
+
+    #[test]
+    fn channel_files_appended_after_service_json_sorted() {
+        let paths = service_paths_with(
+            Some("/xdg/state"),
+            Some("/xdg/config"),
+            None,
+            |dir: &Path| {
+                assert_eq!(dir, Path::new("/xdg/state/opencode"));
+                vec![
+                    dir.join("service-zeta.json"),
+                    dir.join("service.json"),
+                    dir.join("service-alpha.json"),
+                    dir.join("other.json"),
+                    dir.join("service-beta.json"),
+                ]
+            },
+        );
+        assert_eq!(
+            paths,
+            vec![
+                PathBuf::from("/xdg/state/opencode/service.json"),
+                PathBuf::from("/xdg/state/opencode/service-alpha.json"),
+                PathBuf::from("/xdg/state/opencode/service-beta.json"),
+                PathBuf::from("/xdg/state/opencode/service-zeta.json"),
+                PathBuf::from("/xdg/config/opencode/service.json"),
+            ]
+        );
+    }
+
+    #[test]
+    fn empty_env_strings_are_ignored() {
+        let paths = service_paths_with(
+            Some(""),
+            Some("   "),
+            Some("/home/u"),
+            |_| Vec::new(),
+        );
+        assert_eq!(
+            paths,
+            vec![
+                PathBuf::from("/home/u/.local/state/opencode/service.json"),
+                PathBuf::from("/home/u/.config/opencode/service.json"),
+            ]
+        );
+        // All unusable: no candidates at all, lister never called.
+        let paths = service_paths_with(
+            Some(" "),
+            Some(""),
+            None,
+            |_| panic!("lister must not run without a state dir"),
+        );
+        assert!(paths.is_empty());
     }
 }

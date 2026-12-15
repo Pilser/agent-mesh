@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use mesh_domain::{AgentId, DeliveryState, MsgId};
 
 use crate::MeshStore;
@@ -29,7 +29,9 @@ async fn invariant_d2_schedule_retry_sets_retrying_attempts_error_and_next_at() 
     let agent = AgentId::mint();
     store.enqueue_delivery(&msg, &agent).await.unwrap();
 
-    let now = Utc::now();
+    // `convert::ts` stores RFC 3339 with microsecond precision; normalize the
+    // expected timestamps so full-precision `Utc::now()` round-trips equal.
+    let now = DateTime::from_timestamp_micros(Utc::now().timestamp_micros()).unwrap();
     let next_at = now + Duration::seconds(60);
     store
         .schedule_retry(&msg, &agent, "temporary failure", next_at)

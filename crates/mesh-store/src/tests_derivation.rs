@@ -22,12 +22,12 @@ fn temp_dir(tag: &str) -> PathBuf {
     d
 }
 
-fn envelope(class: MessageClass, recipient: Option<AgentId>, channel: Option<String>) -> Envelope {
+fn envelope(class: MessageClass, recipients: Vec<AgentId>, channel: &str) -> Envelope {
     Envelope {
         id: MsgId::mint(),
         class,
-        channel,
-        recipient,
+        channel: channel.to_owned(),
+        recipients,
         sender: Sender {
             agent_id: AgentId::mint(),
             agent_key: "remote@repo".into(),
@@ -63,8 +63,8 @@ async fn agents_for(store: &MeshStore, msg: &MsgId) -> Vec<AgentId> {
         .collect()
 }
 
-// invariant: D-1/D-2 — a remote channel message derives exactly one intent
-// for the local subscriber, and replaying the op derives no second intent.
+// invariant: D-1/D-2 — a remote broadcast derives exactly one intent for the
+// local subscriber, and replaying the op derives no second intent.
 #[tokio::test]
 async fn invariant_d1_d2_remote_channel_message_derives_local_intent_once() {
     let dir = temp_dir("derive-channel");
@@ -93,7 +93,7 @@ async fn invariant_d1_d2_remote_channel_message_derives_local_intent_once() {
         .await
         .unwrap();
 
-    let env = envelope(MessageClass::Channel, None, Some(ch.slug.clone()));
+    let env = envelope(MessageClass::Broadcast, vec![], &ch.slug);
     let op = op_for_envelope(&env);
     assert!(store.apply_remote_op(&op).await.unwrap());
 
@@ -120,10 +120,20 @@ async fn invariant_d1_remote_dm_derives_only_for_local_recipient() {
         .register_identity("Local Bot", "ses_local1", "/agent", "repo", None, "demo")
         .await
         .unwrap();
+    let local2 = store
+        .register_identity("Local Two", "ses_local2", "/agent", "repo", None, "demo")
+        .await
+        .unwrap();
 
-    let to_local = envelope(MessageClass::Dm, Some(local.agent_id.clone()), None);
+    let to_local = envelope(
+        MessageClass::Dm,
+        vec![local.agent_id.clone(), local2.agent_id.clone(), local.agent_id.clone()],
+        "general",
+    );
     assert!(store.apply_remote_op(&op_for_envelope(&to_local)).await.unwrap());
-    assert_eq!(agents_for(&store, &to_local.id).await, vec![local.agent_id.clone()]);
+    let got = agents_for(&store, &to_local.id).await;
+    assert_eq!(got.len(), 2, "multi-recipient DM deduped");
+    assert!(got.contains(&local.agent_id) && got.contains(&local2.agent_id));
 
     // A remote-hosted agent (node_id != this store's): no intent here.
     let remote_node = NodeId::mint();
@@ -145,7 +155,7 @@ async fn invariant_d1_remote_dm_derives_only_for_local_recipient() {
     };
     store.apply_local_agent(&remote).await.unwrap();
 
-    let to_remote = envelope(MessageClass::Dm, Some(remote.agent_id.clone()), None);
+    let to_remote = envelope(MessageClass::Dm, vec![remote.agent_id.clone()], "general");
     assert!(store.apply_remote_op(&op_for_envelope(&to_remote)).await.unwrap());
     assert!(
         agents_for(&store, &to_remote.id).await.is_empty(),
@@ -153,8 +163,8 @@ async fn invariant_d1_remote_dm_derives_only_for_local_recipient() {
     );
 }
 
-// invariant: D-1 — a channel message derives nothing for a local agent who
-// is not subscribed (and nothing for an unknown channel slug).
+// invariant: D-1 — a broadcast derives nothing for a local agent who is not
+// subscribed (and nothing for an unknown channel slug).
 #[tokio::test]
 async fn invariant_d1_remote_channel_message_not_subscribed_no_intent() {
     let dir = temp_dir("derive-notsub");
@@ -179,18 +189,17 @@ async fn invariant_d1_remote_channel_message_not_subscribed_no_intent() {
     store.apply_local_channel(&ch).await.unwrap();
     // Deliberately no apply_local_subscription for `local`.
 
-    let env = envelope(MessageClass::Channel, None, Some(ch.slug.clone()));
+    let env = envelope(MessageClass::Broadcast, vec![], &ch.slug);
     assert!(store.apply_remote_op(&op_for_envelope(&env)).await.unwrap());
     assert!(agents_for(&store, &env.id).await.is_empty(), "not subscribed: {:?}", local.agent_id);
 
-    let unknown = envelope(MessageClass::Channel, None, Some("no-such-channel".into()));
+    let unknown = envelope(MessageClass::Broadcast, vec![], "no-such-channel");
     assert!(store.apply_remote_op(&op_for_envelope(&unknown)).await.unwrap());
     assert!(agents_for(&store, &unknown.id).await.is_empty(), "unknown slug derives nothing");
 }
 
-// invariant: D-1 — broadcast fans out to local agents only; the operator
-// (`agent_operator`) is never delivered to; a notification with no target
-// behaves like broadcast.
+// invariant: D-1 — broadcast fans out to active channel subscribers (local
+// agents only); the operator (`agent_operator`) is never delivered to.
 #[tokio::test]
 async fn invariant_d1_remote_broadcast_and_operator_excluded() {
     let dir = temp_dir("derive-broadcast");
@@ -200,7 +209,21 @@ async fn invariant_d1_remote_broadcast_and_operator_excluded() {
         .await
         .unwrap();
 
-    let env = envelope(MessageClass::Broadcast, None, None);
+    let now = Utc::now();
+    let ch = Channel {
+        id: ChannelId::mint(),
+        slug: "news".into(),
+        name: "News".into(),
+        description: "demo".into(),
+        creator_agent: local.agent_id.clone(),
+        created_at: now,
+        archived: false,
+        deleted: false,
+        updated_at: now,
+    };
+    store.apply_local_channel(&ch).await.unwrap();
+
+    let env = envelope(MessageClass::Broadcast, vec![], &ch.slug);
     assert!(store.apply_remote_op(&op_for_envelope(&env)).await.unwrap());
     assert_eq!(agents_for(&store, &env.id).await, vec![local.agent_id.clone()]);
 
@@ -211,8 +234,8 @@ async fn invariant_d1_remote_broadcast_and_operator_excluded() {
     store.apply_local_agent(&op_profile).await.unwrap();
     let op_env = envelope(
         MessageClass::Dm,
-        Some(AgentId::new("agent_operator")),
-        None,
+        vec![AgentId::new("agent_operator")],
+        &ch.slug,
     );
     assert!(store.apply_remote_op(&op_for_envelope(&op_env)).await.unwrap());
     assert!(agents_for(&store, &op_env.id).await.is_empty());
@@ -397,7 +420,7 @@ async fn invariant_d2_fanout_skips_sender_but_still_delivers_other_locals() {
         .await
         .unwrap();
 
-    let mut env = envelope(MessageClass::Channel, None, Some(ch.slug.clone()));
+    let mut env = envelope(MessageClass::Broadcast, vec![], &ch.slug);
     env.sender.agent_id = sender.agent_id.clone();
     env.sender.agent_key = sender.agent_key.clone();
     env.sender.node_id = sender.node_id.clone();
@@ -408,22 +431,23 @@ async fn invariant_d2_fanout_skips_sender_but_still_delivers_other_locals() {
         "only the other local subscriber is delivered to"
     );
 
-    let mut broadcast = envelope(MessageClass::Broadcast, None, None);
-    broadcast.sender.agent_id = sender.agent_id.clone();
-    broadcast.sender.agent_key = sender.agent_key.clone();
-    broadcast.sender.node_id = sender.node_id.clone();
-    assert!(store.apply_remote_op(&op_for_envelope(&broadcast)).await.unwrap());
+    let mut note = envelope(MessageClass::Notification, vec![], &ch.slug);
+    note.payload = Some(serde_json::json!({"event": "ping"}));
+    note.sender.agent_id = sender.agent_id.clone();
+    note.sender.agent_key = sender.agent_key.clone();
+    note.sender.node_id = sender.node_id.clone();
+    assert!(store.apply_remote_op(&op_for_envelope(&note)).await.unwrap());
     assert_eq!(
-        agents_for(&store, &broadcast.id).await,
+        agents_for(&store, &note.id).await,
         vec![other.agent_id.clone()],
-        "broadcast skips the sender too"
+        "notification skips the sender too"
     );
 }
 
-// invariant: D-2 — explicit targets to self are preserved: a DM to self (and
-// a Notification with an explicit recipient of self) still derives an intent.
+// invariant: D-2 — an explicit DM to self is preserved, while a channel
+// notification is fan-out and never echoes to its sender.
 #[tokio::test]
-async fn invariant_d2_explicit_dm_and_targeted_notification_to_self_still_deliver() {
+async fn invariant_d2_explicit_dm_to_self_and_notification_no_echo() {
     let dir = temp_dir("derive-self-target");
     let store = MeshStore::open(&dir.join("db.sqlite")).await.unwrap();
     let sender = store
@@ -431,21 +455,32 @@ async fn invariant_d2_explicit_dm_and_targeted_notification_to_self_still_delive
         .await
         .unwrap();
 
-    let mut dm = envelope(MessageClass::Dm, Some(sender.agent_id.clone()), None);
+    let now = Utc::now();
+    let ch = Channel {
+        id: ChannelId::mint(),
+        slug: "self-chan".into(),
+        name: "Self".into(),
+        description: "demo".into(),
+        creator_agent: sender.agent_id.clone(),
+        created_at: now,
+        archived: false,
+        deleted: false,
+        updated_at: now,
+    };
+    store.apply_local_channel(&ch).await.unwrap();
+
+    let mut dm = envelope(MessageClass::Dm, vec![sender.agent_id.clone()], &ch.slug);
     dm.sender.agent_id = sender.agent_id.clone();
     dm.sender.agent_key = sender.agent_key.clone();
     dm.sender.node_id = sender.node_id.clone();
     assert!(store.apply_remote_op(&op_for_envelope(&dm)).await.unwrap());
     assert_eq!(agents_for(&store, &dm.id).await, vec![sender.agent_id.clone()]);
 
-    let mut note = envelope(
-        MessageClass::Notification,
-        Some(sender.agent_id.clone()),
-        None,
-    );
+    let mut note = envelope(MessageClass::Notification, vec![], &ch.slug);
+    note.payload = Some(serde_json::json!({"event": "ping"}));
     note.sender.agent_id = sender.agent_id.clone();
     note.sender.agent_key = sender.agent_key.clone();
     note.sender.node_id = sender.node_id.clone();
     assert!(store.apply_remote_op(&op_for_envelope(&note)).await.unwrap());
-    assert_eq!(agents_for(&store, &note.id).await, vec![sender.agent_id.clone()]);
+    assert!(agents_for(&store, &note.id).await.is_empty());
 }

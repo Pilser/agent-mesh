@@ -132,35 +132,53 @@ pub fn validate_payload_size(value: &Value) -> Result<(), DomainError> {
     Ok(())
 }
 
-/// The class↔target table in `protocol.md` §2.
+/// The class↔target table in `protocol.md` §2 (WP-M12).
 ///
-/// - `dm` requires `recipient`; a `channel` source tag is allowed.
-/// - `channel` requires `channel` and forbids `recipient`.
-/// - `broadcast` accepts any target combination.
-/// - `notification` requires a payload; targets are optional.
+/// - Every message requires a valid `channel` slug.
+/// - `dm` requires a non-empty, duplicate-free `recipients` list.
+/// - `broadcast` forbids `recipients`; payload is optional.
+/// - `notification` forbids `recipients` and requires a payload.
 pub fn validate_class_target(
     class: MessageClass,
-    channel: Option<&str>,
-    recipient: Option<&AgentId>,
+    channel: &str,
+    recipients: &[AgentId],
     payload: Option<&Value>,
 ) -> Result<(), DomainError> {
-    if class == MessageClass::Dm && recipient.is_none() {
-        return Err(DomainError::InvalidTarget("dm requires recipient".to_owned()));
-    }
-    if class == MessageClass::Channel && channel.is_none() {
-        return Err(DomainError::InvalidTarget(
-            "channel requires channel slug".to_owned(),
-        ));
-    }
-    if class == MessageClass::Channel && recipient.is_some() {
-        return Err(DomainError::InvalidTarget(
-            "channel forbids recipient".to_owned(),
-        ));
-    }
-    if class == MessageClass::Notification && payload.is_none() {
-        return Err(DomainError::InvalidTarget(
-            "notification requires payload".to_owned(),
-        ));
+    validate_slug(channel)?;
+    match class {
+        MessageClass::Dm => {
+            if recipients.is_empty() {
+                return Err(DomainError::InvalidTarget(
+                    "dm requires at least one recipient".to_owned(),
+                ));
+            }
+            for (i, recipient) in recipients.iter().enumerate() {
+                if recipients[..i].contains(recipient) {
+                    return Err(DomainError::InvalidTarget(
+                        "dm recipients must be unique".to_owned(),
+                    ));
+                }
+            }
+        }
+        MessageClass::Broadcast => {
+            if !recipients.is_empty() {
+                return Err(DomainError::InvalidTarget(
+                    "broadcast forbids recipients".to_owned(),
+                ));
+            }
+        }
+        MessageClass::Notification => {
+            if !recipients.is_empty() {
+                return Err(DomainError::InvalidTarget(
+                    "notification forbids recipients".to_owned(),
+                ));
+            }
+            if payload.is_none() {
+                return Err(DomainError::InvalidTarget(
+                    "notification requires payload".to_owned(),
+                ));
+            }
+        }
     }
     Ok(())
 }

@@ -73,7 +73,18 @@ pub async fn create(state: Arc<AppState>, caller: &Caller, req: Request<Incoming
         updated_at: now,
     };
     match state.store.apply_local_channel(&ch).await {
-        Ok(_) => respond::json_response(StatusCode::CREATED, &ch),
+        Ok(_) => {
+            if !caller.is_operator {
+                if let Err(e) = state
+                    .store
+                    .apply_local_subscription(&caller.agent_id, &ch.id)
+                    .await
+                {
+                    tracing::warn!(err=%e, slug=%ch.slug, "creator auto-subscribe failed");
+                }
+            }
+            respond::json_response(StatusCode::CREATED, &ch)
+        }
         Err(e) => {
             tracing::error!(err=%e, "channel create failed");
             respond::internal()
@@ -81,31 +92,64 @@ pub async fn create(state: Arc<AppState>, caller: &Caller, req: Request<Incoming
     }
 }
 
-pub async fn list(state: Arc<AppState>, query: &HashMap<String, String>) -> HttpResponse {
-    match state.store.list_channels().await {
-        Ok(mut v) => {
-            if let Some(q) = query.get("q") {
-                v.retain(|c| c.name.contains(q) || c.description.contains(q));
-            }
-            respond::json_response(StatusCode::OK, &v)
+pub async fn list(
+    state: Arc<AppState>,
+    caller: &Caller,
+    query: &HashMap<String, String>,
+) -> HttpResponse {
+    let mut v = if caller.is_operator {
+        match state.store.list_channels().await {
+            Ok(v) => v,
+            Err(_) => return respond::internal(),
         }
-        Err(_) => respond::internal(),
+    } else {
+        match state.store.subscribed_channels(&caller.agent_id).await {
+            Ok(v) => v,
+            Err(_) => return respond::internal(),
+        }
+    };
+    if let Some(q) = query.get("q") {
+        v.retain(|c| c.name.contains(q) || c.description.contains(q));
+    }
+    if caller.is_operator {
+        respond::json_response(StatusCode::OK, &v)
+    } else {
+        // Agent cards are minimal: slug, name, description only (V-1/V-4).
+        let cards: Vec<serde_json::Value> = v
+            .iter()
+            .map(|c| {
+                serde_json::json!({
+                    "slug": c.slug,
+                    "name": c.name,
+                    "description": c.description,
+                })
+            })
+            .collect();
+        respond::json_response(StatusCode::OK, &cards)
     }
 }
 
-pub async fn get(state: Arc<AppState>, slug: &str) -> HttpResponse {
-    match state.store.channel_by_slug(slug).await {
-        Ok(Some(ch)) => match state.store.subscribers(&ch.id.as_str()).await {
-            Ok(subs) => {
-                let out = serde_json::json!({
-                    "channel": ch,
-                    "subscriber_count": subs.len(),
-                });
-                respond::json_response(StatusCode::OK, &out)
-            }
-            Err(_) => respond::internal(),
-        },
-        Ok(None) => respond::not_found(&format!("channel '{slug}'")),
+pub async fn get(state: Arc<AppState>, caller: &Caller, slug: &str) -> HttpResponse {
+    let ch = match state.store.channel_by_slug(slug).await {
+        Ok(Some(ch)) => ch,
+        Ok(None) => return respond::not_found(&format!("channel '{slug}'")),
+        Err(_) => return respond::internal(),
+    };
+    if !caller.is_operator {
+        match state.store.is_subscribed(&caller.agent_id, slug).await {
+            Ok(true) => {}
+            Ok(false) => return respond::not_member(slug),
+            Err(_) => return respond::internal(),
+        }
+    }
+    match state.store.subscribers(&ch.id.as_str()).await {
+        Ok(subs) => {
+            let out = serde_json::json!({
+                "channel": ch,
+                "subscriber_count": subs.len(),
+            });
+            respond::json_response(StatusCode::OK, &out)
+        }
         Err(_) => respond::internal(),
     }
 }

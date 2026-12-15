@@ -45,7 +45,7 @@ async fn s1_converges() -> Check {
     a.apply_local_subscription(&bb, &ch.id).await.unwrap();
 
     // A posts to the shared channel.
-    let m = envelope_msg(&a_id, &aa, MessageClass::Channel, Some("shared".to_owned()), None);
+    let m = envelope_msg(&a_id, &aa, MessageClass::Broadcast, "shared", vec![]);
     a.insert_local_message(&m).await.unwrap();
 
     // Exchange all ops: B pulls from A, then A pulls from B.
@@ -95,7 +95,7 @@ async fn s2_replay_idempotent() -> Check {
     b.apply_local_agent(&agent(&bb, &b_id, "bob@r")).await.unwrap();
     let ch = channel("c", &aa, &a_id);
     a.apply_local_channel(&ch).await.unwrap();
-    let m = envelope_msg(&a_id, &aa, MessageClass::Channel, Some("c".to_owned()), None);
+    let m = envelope_msg(&a_id, &aa, MessageClass::Broadcast, "c", vec![]);
     a.insert_local_message(&m).await.unwrap();
 
     let fake = FakePeerServer::start(a.clone(), "sec").await;
@@ -169,7 +169,7 @@ async fn s4_backlog_one_drain() -> Check {
 
     // 550 broadcasts cross the 500-op page boundary: requires a multi-page drain.
     for _ in 0..550 {
-        let m = envelope_msg(&a_id, &sender, MessageClass::Broadcast, None, None);
+        let m = envelope_msg(&a_id, &sender, MessageClass::Broadcast, "general", vec![]);
         a.insert_local_message(&m).await.unwrap();
     }
 

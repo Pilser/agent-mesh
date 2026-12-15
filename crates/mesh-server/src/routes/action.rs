@@ -3,7 +3,8 @@
 //!
 //! Invariants: W-1 (a sender cannot force a wake past policy), I-1 (an
 //! interrupt on an idle session yields `interrupted:false`, not an error),
-//! I-2 (every interrupt appends an auditable `notification` to the target).
+//! I-2 (every interrupt by an agent appends an auditable channel-scoped DM
+//! to the target when they share a channel; no global notification).
 
 use std::sync::Arc;
 
@@ -12,11 +13,11 @@ use hyper::body::Incoming;
 use hyper::{Request, StatusCode};
 use http_body_util::BodyExt;
 
-use mesh_domain::{AgentId, AgentProfile, Envelope, MessageClass, MsgId, Sender};
+use mesh_domain::{AgentProfile, Envelope, MessageClass, MsgId, Sender};
 use mesh_opencode::Outcome;
 use serde::Deserialize;
 
-use crate::auth::{caller_from_parts, is_operator};
+use crate::auth::caller_from_parts;
 use crate::respond::{self, HttpResponse};
 use crate::state::AppState;
 use crate::wake::WakeDecision;
@@ -81,7 +82,7 @@ pub async fn wake(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse 
     }
 }
 
-/// `POST /api/interrupt` — stop a stuck target, appending an audit notification.
+/// `POST /api/interrupt` — stop a stuck target, appending an audit DM when possible.
 pub async fn interrupt(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse {
     let (parts, bytes) = match split_request(req).await {
         Ok(v) => v,
@@ -107,20 +108,16 @@ pub async fn interrupt(state: Arc<AppState>, req: Request<Incoming>) -> HttpResp
             "interrupt not permitted".to_owned(),
         );
     }
-    let requester_id = requester
-        .as_ref()
-        .map(|a| a.agent_id.clone())
-        .unwrap_or_else(|| mesh_domain::AgentId::new("agent_operator"));
-
     // I-1: an idle session is not an error — we just report interrupted:false.
     let delivery = state.wake.delivery_target(&profile);
     let idle = state.client.is_idle(&delivery).await;
     let interrupted = interrupted_from(idle, &state.wake.interrupt(&profile).await);
 
-    // I-2: append the auditable notification addressed to the target.
+    // I-2: append the auditable channel-scoped DM to the target (skipped for
+    // an operator requester or when no shared channel exists).
     if let Err(r) = append_interrupt_notification(
         &state,
-        &requester_id,
+        requester.as_ref(),
         &profile,
         body.reason.as_deref(),
         interrupted,
@@ -147,7 +144,7 @@ fn interrupted_from(idle: Option<bool>, outcome: &Outcome) -> bool {
     }
 }
 
-/// I-2: the audit notification payload shape. Pure; unit-tested.
+/// I-2: the audit DM payload shape. Pure; unit-tested.
 fn interrupt_payload(by: &str, reason: Option<&str>, interrupted: bool) -> serde_json::Value {
     serde_json::json!({
         "event": "interrupt",
@@ -159,20 +156,51 @@ fn interrupt_payload(by: &str, reason: Option<&str>, interrupted: bool) -> serde
 
 async fn append_interrupt_notification(
     state: &Arc<AppState>,
-    by: &AgentId,
+    requester: Option<&AgentProfile>,
     target: &AgentProfile,
     reason: Option<&str>,
     interrupted: bool,
 ) -> Result<(), HttpResponse> {
-    let sender = sender_for(state, by).await;
+    let Some(requester) = requester else {
+        tracing::debug!(target = %target.agent_id, "interrupt audit skipped: operator has no shared-channel DM");
+        return Ok(());
+    };
+    let channel = match state
+        .store
+        .find_shared_channel(&requester.agent_id, &target.agent_id)
+        .await
+    {
+        Ok(Some(slug)) => slug,
+        Ok(None) => {
+            tracing::warn!(
+                by = %requester.agent_id,
+                target = %target.agent_id,
+                "interrupt audit skipped: no shared channel"
+            );
+            return Ok(());
+        }
+        Err(e) => {
+            tracing::warn!(err=%e, "interrupt audit channel lookup failed");
+            return Ok(());
+        }
+    };
+    let sender = Sender {
+        agent_id: requester.agent_id.clone(),
+        agent_key: requester.agent_key.clone(),
+        node_id: requester.node_id.clone(),
+    };
     let env = Envelope {
         id: MsgId::mint(),
-        class: MessageClass::Notification,
-        channel: None,
-        recipient: Some(target.agent_id.clone()),
+        class: MessageClass::Dm,
+        channel,
+        recipients: vec![target.agent_id.clone()],
         sender,
         body: String::new(),
-        payload: Some(interrupt_payload(by.as_str(), reason, interrupted)),
+        payload: Some(interrupt_payload(
+            requester.agent_id.as_str(),
+            reason,
+            interrupted,
+        )),
         silent: true,
         created_at: Utc::now(),
         origin_node: state.store.node_id(),
@@ -180,12 +208,12 @@ async fn append_interrupt_notification(
 
     // Same insert + sync path as messages::send.
     if let Err(e) = state.store.insert_local_message(&env).await {
-        tracing::error!(err=%e, "interrupt notification insert failed");
+        tracing::error!(err=%e, "interrupt audit insert failed");
         return Err(respond::internal());
     }
     if state.store.node_id() == target.node_id {
         if let Err(e) = state.store.enqueue_delivery(&env.id, &target.agent_id).await {
-            tracing::warn!(err=%e, "interrupt notification enqueue failed");
+            tracing::warn!(err=%e, "interrupt audit enqueue failed");
         }
     }
     state.syncer.notify_local_write();
@@ -262,28 +290,6 @@ async fn resolve_profile(state: &Arc<AppState>, handle: &str) -> Result<AgentPro
     }
 }
 
-async fn sender_for(state: &Arc<AppState>, agent_id: &AgentId) -> Sender {
-    if is_operator(agent_id) {
-        Sender {
-            agent_id: agent_id.clone(),
-            agent_key: format!("operator@{}", state.store.node_id()),
-            node_id: state.store.node_id(),
-        }
-    } else if let Ok(Some(a)) = state.store.get_agent(agent_id).await {
-        Sender {
-            agent_id: a.agent_id,
-            agent_key: a.agent_key,
-            node_id: a.node_id,
-        }
-    } else {
-        Sender {
-            agent_id: agent_id.clone(),
-            agent_key: "unknown".to_owned(),
-            node_id: state.store.node_id(),
-        }
-    }
-}
-
 /// Split a request into its head (kept for identity) and raw body bytes, so the
 /// caller can resolve the requester from headers and then parse the body.
 async fn split_request(
@@ -327,8 +333,7 @@ mod tests {
         assert!(!interrupted_from(Some(false), &Outcome::Failed { status: None, error: "x".into() }));
     }
 
-    // invariant: I-2 — the audit notification payload records event/by/reason/
-    // interrupted.
+    // invariant: I-2 — the audit DM payload records event/by/reason/interrupted.
     #[test]
     fn i2_interrupt_payload_shape() {
         let p = interrupt_payload("ag_1", Some("stuck"), true);

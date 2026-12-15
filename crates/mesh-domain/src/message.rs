@@ -15,7 +15,6 @@ use crate::{
 #[serde(rename_all = "lowercase")]
 pub enum MessageClass {
     Dm,
-    Channel,
     Broadcast,
     Notification,
 }
@@ -29,13 +28,15 @@ pub struct Sender {
 }
 
 /// Every stored, synced, delivered, and displayed message has this shape.
-/// `Option` fields serialize as explicit `null`; no field is ever skipped.
+/// `channel` is required on every message; `recipients` is non-empty only for
+/// `dm` and empty for `broadcast`/`notification`. `Option` fields serialize as
+/// explicit `null`; no field is ever skipped.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Envelope {
     pub id: MsgId,
     pub class: MessageClass,
-    pub channel: Option<String>,
-    pub recipient: Option<AgentId>,
+    pub channel: String,
+    pub recipients: Vec<AgentId>,
     pub sender: Sender,
     pub body: String,
     pub payload: Option<Value>,
@@ -53,8 +54,8 @@ impl Envelope {
         }
         validate_class_target(
             self.class,
-            self.channel.as_deref(),
-            self.recipient.as_ref(),
+            &self.channel,
+            &self.recipients,
             self.payload.as_ref(),
         )
     }

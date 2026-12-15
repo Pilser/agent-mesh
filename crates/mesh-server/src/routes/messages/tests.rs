@@ -1,12 +1,14 @@
 use super::*;
 
-// invariant: A-3 — a client-supplied `id`/`sender`/`created_at` is
-// ignored: the body parses, and only the server mints those fields.
+// invariant: A-3 — a client-supplied `id`/`sender`/`created_at` is ignored:
+// the body parses, and only the server mints those fields. Legacy
+// `recipient`/`to` keys are not part of the shape and are ignored.
 #[test]
 fn client_set_fields_are_ignored() {
     let j = r#"{
         "class": "dm",
-        "recipient": "ag_1",
+        "channel": "general",
+        "recipients": ["ag_1"],
         "body": "hi",
         "id": "msg_client-supplied",
         "sender": { "agent_id": "hack" },
@@ -14,8 +16,9 @@ fn client_set_fields_are_ignored() {
     }"#;
     let sb: SendBody = serde_json::from_str(j).unwrap();
     assert_eq!(sb.class, MessageClass::Dm);
+    assert_eq!(sb.channel, "general");
+    assert_eq!(sb.recipients, vec![AgentId::new("ag_1")]);
     assert_eq!(sb.body, "hi");
-    assert_eq!(sb.recipient, Some(AgentId::new("ag_1")));
 }
 
 // invariant: P-4 — `from_session` is captured and proves the sender; a
@@ -25,44 +28,62 @@ fn client_set_fields_are_ignored() {
 fn sender_is_resolved_from_session_forged_sender_ignored() {
     let j = r#"{
         "class": "dm",
+        "channel": "general",
+        "recipients": ["planner-3f2a"],
         "from_session": "ses_abcd1234",
-        "to": "planner-3f2a",
         "body": "hi",
         "sender": { "agent_id": "hack" }
     }"#;
     let sb: SendBody = serde_json::from_str(j).unwrap();
     assert_eq!(sb.from_session.as_deref(), Some("ses_abcd1234"));
-    assert_eq!(sb.to.as_deref(), Some("planner-3f2a"));
-    assert!(sb.recipient.is_none());
-    // Parsing succeeded despite the forged `sender`: it is not part of the
-    // accepted shape, so the server never reads it (P-3/P-4).
+    assert_eq!(sb.recipients, vec![AgentId::new("planner-3f2a")]);
 }
 
-// invariant: CR-001 — `to=all` is rejected for `dm` (only broadcast and
-// notification fan out to every agent).
+// invariant: V-3 — a missing channel is rejected at deserialization (422).
 #[test]
-fn all_target_is_rejected_for_dm() {
-    assert!(!all_target_allowed(MessageClass::Dm));
-    assert!(all_target_allowed(MessageClass::Broadcast));
-    assert!(all_target_allowed(MessageClass::Notification));
+fn channel_is_required_and_legacy_class_is_gone() {
+    assert!(serde_json::from_str::<SendBody>(
+        r#"{"class":"broadcast","body":"x"}"#
+    )
+    .is_err());
+    assert!(serde_json::from_str::<SendBody>(
+        r#"{"class":"channel","channel":"general","body":"x"}"#
+    )
+    .is_err());
 }
 
-// invariant: D-2 — self-echo is skipped only for fan-out classes; explicit
-// targets to self (DM, Notification with recipient) still deliver.
+// invariant: D-2 / WP-M12 — no self-echo or self-wake for any class.
 #[test]
-fn self_echo_skipped_for_fanout_only() {
+fn self_echo_skipped_for_all_classes() {
     let sender = AgentId::new("ag_sender");
     let other = AgentId::new("ag_other");
-    assert!(skip_self_echo(MessageClass::Channel, None, &sender, &sender));
-    assert!(skip_self_echo(MessageClass::Broadcast, None, &sender, &sender));
-    assert!(skip_self_echo(MessageClass::Notification, None, &sender, &sender));
-    assert!(!skip_self_echo(
-        MessageClass::Notification,
-        Some(&sender),
-        &sender,
-        &sender
-    ));
-    assert!(!skip_self_echo(MessageClass::Dm, Some(&sender), &sender, &sender));
-    assert!(!skip_self_echo(MessageClass::Channel, None, &sender, &other));
-    assert!(!skip_self_echo(MessageClass::Broadcast, None, &sender, &other));
+    assert!(skip_self_echo(&sender, &sender));
+    assert!(!skip_self_echo(&sender, &other));
+}
+
+// invariant: V-5 — default limit 5, hard cap 100, invalid params 422.
+#[test]
+fn list_query_defaults_and_limits() {
+    let empty = HashMap::new();
+    let (filter, limit) = parse_list_query(&empty).unwrap();
+    assert_eq!(limit, 5);
+    assert_eq!(filter.limit, 6);
+
+    let mut over = HashMap::new();
+    over.insert("limit".to_owned(), "500".to_owned());
+    let (filter, limit) = parse_list_query(&over).unwrap();
+    assert_eq!(limit, 100);
+    assert_eq!(filter.limit, 101);
+
+    let mut bad = HashMap::new();
+    bad.insert("limit".to_owned(), "nope".to_owned());
+    assert!(parse_list_query(&bad).is_err());
+
+    let mut bad_class = HashMap::new();
+    bad_class.insert("class".to_owned(), "channel".to_owned());
+    assert!(parse_list_query(&bad_class).is_err());
+
+    let mut bad_ts = HashMap::new();
+    bad_ts.insert("before".to_owned(), "yesterday".to_owned());
+    assert!(parse_list_query(&bad_ts).is_err());
 }

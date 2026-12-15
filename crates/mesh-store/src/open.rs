@@ -43,13 +43,14 @@ pub struct DeliveryRow {
 }
 
 /// Read filter for `messages`. All fields are optional; `limit` 0 means
-/// unlimited.
+/// unlimited (internal use). `since` and `before` are exclusive timestamp
+/// bounds; results are newest-first.
 #[derive(Debug, Clone, Default)]
 pub struct MsgFilter {
     pub channel: Option<String>,
-    pub recipient: Option<AgentId>,
     pub class: Option<MessageClass>,
     pub since: Option<DateTime<Utc>>,
+    pub before: Option<DateTime<Utc>>,
     pub limit: usize,
 }
 

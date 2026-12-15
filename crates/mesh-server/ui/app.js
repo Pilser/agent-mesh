@@ -6,12 +6,11 @@ import {
   renderFilterLabel, renderMessages, renderSync, setStreamState
 } from './render.js';
 
-var MESSAGE_LIMIT = 200;
+var MESSAGE_LIMIT = 100;
 var HINTS = {
-  dm: 'Recipient required. The send carries recipient=agent_id.',
-  channel: 'Posts to every current subscriber of the selected channel.',
-  broadcast: 'Reaches every agent in the mesh. Confirmation required.',
-  notification: 'Requires a JSON payload object. No target: this notifies all.'
+  dm: 'Channel + one or more active channel members (recipients).',
+  broadcast: 'Posts to every active member of the selected channel.',
+  notification: 'Requires a JSON payload object; posts to the selected channel members.'
 };
 var state = {
   channels: [], agents: [], messages: [], subscribed: new Set(),
@@ -21,7 +20,9 @@ var state = {
 function matches(m) {
   if (!m) return false;
   if (state.filter.kind === 'channel') return m.channel === state.filter.slug;
-  if (state.filter.kind === 'dm') return m.recipient === state.filter.id;
+  if (state.filter.kind === 'dm') {
+    return Array.isArray(m.recipients) && m.recipients.indexOf(state.filter.id) !== -1;
+  }
   return true;
 }
 
@@ -73,7 +74,6 @@ function upsert(message) {
 function loadMessages() {
   var query = new URLSearchParams();
   if (state.filter.kind === 'channel') query.set('channel', state.filter.slug);
-  if (state.filter.kind === 'dm') query.set('recipient', state.filter.id);
   query.set('limit', String(MESSAGE_LIMIT));
   return api('/api/messages?' + query.toString()).then(function (data) {
     state.messages = asArray(data && (data.messages || data)).filter(matches);
@@ -84,7 +84,7 @@ function loadMessages() {
 
 function selectChannel(s) {
   state.filter = { kind: 'channel', slug: s };
-  $('composer-class').value = 'channel';
+  if ($('composer-class').value === 'dm') $('composer-class').value = 'broadcast';
   updateComposerFields();
   if ($('composer-channel').value !== s) $('composer-channel').value = s;
   renderChannels(state, selectChannel, toggleSubscription);
@@ -129,11 +129,11 @@ function startFeed() {
 
 function updateComposerFields() {
   var cls = $('composer-class').value;
-  $('target-field').hidden = cls === 'broadcast' || cls === 'notification';
-  $('composer-channel').hidden = cls !== 'channel';
+  $('target-field').hidden = false;
+  $('composer-channel').hidden = false;
   $('composer-recipient').hidden = cls !== 'dm';
-  $('target-label').textContent = cls === 'dm' ? 'Recipient' : 'Channel';
-  $('source-field').hidden = cls === 'channel';
+  $('target-label').textContent = cls === 'dm' ? 'Channel + recipient' : 'Channel';
+  $('source-field').hidden = true;
   $('composer-hint').textContent = HINTS[cls] || '';
 }
 
@@ -160,20 +160,17 @@ function sendMessage(event) {
   }
   /* Only client-set envelope fields. Never id/sender/created_at/origin_node. */
   var out = { class: cls, body: body, silent: $('composer-silent').checked };
-  if (cls === 'channel') {
-    var channel = $('composer-channel').value;
-    if (!channel) { showError({ code: 'invalid_target', message: 'Select a channel.' }); return; }
-    out.channel = channel;
-  } else if (cls === 'dm') {
+  var channel = $('composer-channel').value;
+  if (!channel) { showError({ code: 'invalid_target', message: 'Select a channel.' }); return; }
+  out.channel = channel;
+  if (cls === 'dm') {
     var recipient = $('composer-recipient').value;
     if (!recipient) { showError({ code: 'invalid_target', message: 'Select a recipient agent.' }); return; }
-    out.recipient = recipient;
+    out.recipients = [recipient];
   }
-  if (cls !== 'channel' && payloadText) out.payload = payload;
-  var sourceTag = $('composer-source').value;
-  if (cls !== 'channel' && sourceTag) out.channel = sourceTag;
+  if (payloadText) out.payload = payload;
   if (cls === 'broadcast' &&
-      !window.confirm('Broadcast to every agent in the mesh? This reaches all agents.')) return;
+      !window.confirm('Broadcast to every active member of this channel?')) return;
 
   var button = $('send-button');
   button.disabled = true;

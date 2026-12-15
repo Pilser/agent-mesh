@@ -1,26 +1,36 @@
+use serde_json::json;
+
 use super::*;
 
 // invariant: A-3 — the send body carries only client-supplied fields; with
-// from_session+to present, exactly those keys appear and never server-minted
-// fields (id/sender/created_at/origin_node).
+// from_session + recipients present, exactly those keys appear and never
+// server-minted fields (id/sender/created_at/origin_node). WP-M12: channel is
+// required and recipients is a list.
 #[test]
-fn send_body_from_session_to_no_server_minted_fields() {
+fn send_body_dm_multi_recipients_no_server_minted_fields() {
     let req = SendRequest::new(
         "dm".into(),
-        None,
-        None,
+        "shop".into(),
+        vec!["ag_1".into(), "ag_2".into()],
         "hi".into(),
         None,
         false,
         Some("ses_abc".into()),
-        Some("planner-3f2a".into()),
     );
     let obj = req.as_value().unwrap();
     let obj = obj.as_object().unwrap();
     for k in obj.keys() {
         assert!(
-            ["class", "recipient", "channel", "body", "payload", "silent", "from_session", "to"]
-                .contains(&k.as_str()),
+            [
+                "class",
+                "channel",
+                "recipients",
+                "body",
+                "payload",
+                "silent",
+                "from_session"
+            ]
+            .contains(&k.as_str()),
             "unexpected key {k}"
         );
         assert!(
@@ -29,49 +39,88 @@ fn send_body_from_session_to_no_server_minted_fields() {
         );
     }
     assert_eq!(obj["class"], "dm");
+    assert_eq!(obj["channel"], "shop");
+    assert_eq!(obj["recipients"], json!(["ag_1", "ag_2"]));
     assert_eq!(obj["from_session"], "ses_abc");
-    assert_eq!(obj["to"], "planner-3f2a");
     assert_eq!(obj["body"], "hi");
+    assert!(!obj.contains_key("recipient"));
+    assert!(!obj.contains_key("to"));
     // silent:false is omitted; the server defaults to wake (silent=false).
     assert!(obj.get("silent").is_none());
 }
 
 #[test]
-fn send_body_omits_absent_from_session_and_to() {
+fn send_body_broadcast_omits_empty_recipients_and_optionals() {
     let req = SendRequest::new(
-        "dm".into(),
-        Some("ag_1".into()),
-        None,
-        "hi".into(),
+        "broadcast".into(),
+        "general".into(),
+        Vec::new(),
+        "hello".into(),
         None,
         false,
         None,
-        None,
     );
     let obj = req.as_value().unwrap();
+    assert_eq!(obj["class"], "broadcast");
+    assert_eq!(obj["channel"], "general");
+    assert!(obj.get("recipients").is_none());
     assert!(obj.get("from_session").is_none());
-    assert!(obj.get("to").is_none());
-    assert_eq!(obj["recipient"], "ag_1");
+    assert!(obj.get("payload").is_none());
 }
 
 #[test]
-fn channel_send_shape() {
+fn send_body_notification_carries_payload_and_silent() {
     let req = SendRequest::new(
-        "channel".into(),
-        None,
-        Some("shop".into()),
-        "hello".into(),
+        "notification".into(),
+        "shop".into(),
+        Vec::new(),
+        "deploy".into(),
         Some(json!({"prio": 1})),
         true,
         None,
-        None,
     );
     let v = req.as_value().unwrap();
-    assert_eq!(v["class"], "channel");
+    assert_eq!(v["class"], "notification");
     assert_eq!(v["channel"], "shop");
     assert_eq!(v["payload"]["prio"], 1);
     assert_eq!(v["silent"], serde_json::Value::Bool(true));
-    assert!(v.get("recipient").is_none());
+    assert!(v.get("recipients").is_none());
+}
+
+#[test]
+fn validate_send_enforces_class_channel_target_rules() {
+    let to = vec!["alice".to_string()];
+    assert!(validate_send("channel", &to, None).is_err());
+    assert!(validate_send("dm", &[], None).is_err());
+    assert!(validate_send("dm", &to, None).is_ok());
+    assert!(validate_send("broadcast", &to, None).is_err());
+    assert!(validate_send("broadcast", &[], None).is_ok());
+    assert!(validate_send("notification", &[], None).is_err());
+    assert!(validate_send("notification", &[], Some(&json!({"event": "x"}))).is_ok());
+    assert!(validate_send("notification", &to, Some(&json!({"event": "x"}))).is_err());
+}
+
+#[tokio::test]
+async fn no_identity_falls_back_to_operator() {
+    let c = crate::client::ApiClient::new("http://127.0.0.1:4097".into(), None);
+    let scoped = scoped_session(&c, None, Some("listing nodes")).await.unwrap();
+    assert!(scoped.is_none());
+    assert!(!c.has_agent());
+}
+
+#[test]
+fn feed_path_omits_default_limit_and_builds_filters() {
+    assert_eq!(feed_path(None, None, None, None, None), "/api/messages");
+    assert_eq!(
+        feed_path(
+            Some("general"),
+            Some("dm"),
+            Some("2026-12-15T09:00:00Z"),
+            Some("2026-12-15T10:00:00Z"),
+            Some(5)
+        ),
+        "/api/messages?channel=general&class=dm&since=2026-12-15T09:00:00Z&before=2026-12-15T10:00:00Z&limit=5"
+    );
 }
 
 // WP-M10: spawn body carries the required fields; absent optionals are

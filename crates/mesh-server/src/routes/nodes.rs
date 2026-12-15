@@ -18,7 +18,7 @@ use serde::Deserialize;
 
 use mesh_domain::{AgentProfile, NodeId, NodeProfile};
 
-use crate::auth::caller_from_parts;
+use crate::auth::{caller_from_parts, Caller};
 use crate::respond::{self, HttpResponse};
 use crate::state::AppState;
 
@@ -84,7 +84,9 @@ pub async fn get_local(state: Arc<AppState>) -> HttpResponse {
 }
 
 /// `GET /api/nodes` — every known profile, joined with peer routing (N-4).
-pub async fn list(state: Arc<AppState>) -> HttpResponse {
+/// V-7: globally readable; `is_self` marks the caller's owning node (operator:
+/// the local node).
+pub async fn list(state: Arc<AppState>, caller: &Caller) -> HttpResponse {
     let profiles = match state.store.list_nodes().await {
         Ok(v) => v,
         Err(e) => {
@@ -93,6 +95,7 @@ pub async fn list(state: Arc<AppState>) -> HttpResponse {
         }
     };
     let local = state.store.node_id();
+    let self_node = caller.node_id.clone();
     let peers: HashMap<String, (String, bool)> = state
         .syncer
         .list_peers()
@@ -115,6 +118,10 @@ pub async fn list(state: Arc<AppState>) -> HttpResponse {
             if let serde_json::Value::Object(map) = &mut v {
                 map.insert("addr".to_owned(), addr);
                 map.insert("enabled".to_owned(), serde_json::json!(enabled));
+                map.insert(
+                    "is_self".to_owned(),
+                    serde_json::json!(p.node_id == self_node),
+                );
             }
             v
         })

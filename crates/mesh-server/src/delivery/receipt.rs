@@ -1,8 +1,10 @@
 //! Delivery receipts: when a delivery for a remote sender reaches a notable
-//! state, append a `notification` message back to that sender. The receipt is
-//! itself a normal synced message; the sender's node derives its delivery
-//! intent on apply. Receipts are suppressed for local senders (they can query
-//! `GET /api/messages/<id>` deliveries) and for receipt messages themselves.
+//! state, append a `dm` inside the original message's channel back to that
+//! sender (WP-M12: no global notifications). The receipt is itself a normal
+//! synced message; the sender's node derives its delivery intent on apply.
+//! Receipts are suppressed for local senders (they can query
+//! `GET /api/messages/<id>` deliveries), for receipt messages themselves, and
+//! when the original sender is no longer an active member of the channel.
 
 use std::sync::Arc;
 
@@ -104,12 +106,30 @@ pub(crate) async fn maybe_send_receipt(
     ) {
         return;
     }
+    // V-1/V-2: never send a receipt into a channel the original sender has
+    // unsubscribed from; it would be invisible to them and violate membership.
+    match state.store.is_subscribed(&env.sender.agent_id, &env.channel).await {
+        Ok(true) => {}
+        Ok(false) => {
+            tracing::debug!(
+                msg = %env.id,
+                channel = %env.channel,
+                sender = %env.sender.agent_id,
+                "delivery receipt skipped: sender no longer subscribed"
+            );
+            return;
+        }
+        Err(e) => {
+            tracing::warn!(err=%e, msg = %env.id, "delivery receipt membership check failed");
+            return;
+        }
+    }
     let sender = receipt_sender(state, target).await;
     let receipt = Envelope {
         id: MsgId::mint(),
-        class: MessageClass::Notification,
-        channel: None,
-        recipient: Some(env.sender.agent_id.clone()),
+        class: MessageClass::Dm,
+        channel: env.channel.clone(),
+        recipients: vec![env.sender.agent_id.clone()],
         sender,
         body: receipt_body(&env.id, &target.username, state_str, attempts, last_error),
         payload: Some(receipt_payload(
@@ -141,9 +161,9 @@ mod tests {
     fn envelope(payload: Option<serde_json::Value>) -> Envelope {
         Envelope {
             id: MsgId::mint(),
-            class: MessageClass::Notification,
-            channel: None,
-            recipient: None,
+            class: MessageClass::Broadcast,
+            channel: "general".into(),
+            recipients: Vec::new(),
             sender: Sender {
                 agent_id: AgentId::new("ag_sender"),
                 agent_key: "sender".into(),

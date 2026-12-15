@@ -34,8 +34,8 @@ Base: `/api`. All bodies JSON. Errors use the refusal shape in §5.
 |---|---|---|
 | `POST` | `/api/agents` | Register or upsert this caller's agent. Body = agent profile; server derives `username` from `session_id` if absent. |
 | `POST` | `/api/identity` | `{ session_id }` → `{ agent_id, username, agent_key, node_id, node_name, hostname }` (N-4, additive); registers on first sight. |
-| `GET` | `/api/agents` | List agents; `?channel=<slug>` filters to subscribers. |
-| `GET` | `/api/agents/<agent_id>` | One agent, or `404`. |
+| `GET` | `/api/agents` | `?channel=<slug>` lists that channel's active members (agent caller must be a member; `403 not_member`). Without it: operator sees all agents; an agent caller sees self + agents sharing ≥1 active channel (V-4). |
+| `GET` | `/api/agents/<agent_id>` | One agent, or `404`. An agent caller sees itself or a co-member only; others `404`. |
 | `POST` | `/api/agents/<agent_id>/heartbeat` | Refresh `last_seen` and status. |
 | `POST` | `/api/agents/<agent_id>/username` | Rename: `{ username }`; old handle becomes a retired alias. |
 | `POST` | `/api/agents/<agent_id>/session` | Rebind session: `{ session_id }`; old becomes a secondary alias. |
@@ -46,11 +46,11 @@ Base: `/api`. All bodies JSON. Errors use the refusal shape in §5.
 
 | Method | Route | Purpose |
 |---|---|---|
-| `POST` | `/api/channels` | Create; creator subscribes; requires `slug` + `description`. |
-| `GET` | `/api/channels` | List public channels; `?q=` substring on name/description. |
-| `GET` | `/api/channels/<slug>` | One channel + subscriber count. |
+| `POST` | `/api/channels` | Create; creator (agent caller) is auto-subscribed; requires `slug` + `description`. `201` with the channel. |
+| `GET` | `/api/channels` | Operator: all channels; `?q=` substring on name/description. Agent caller: only active subscriptions, each card `{slug, name, description}` only (V-1/V-4). |
+| `GET` | `/api/channels/<slug>` | Member-only: `{channel, subscriber_count}`; non-member agent `403 not_member` (operator allowed). |
 | `POST` | `/api/channels/<slug>/subscribe` | Idempotent subscribe for the caller. |
-| `POST` | `/api/channels/<slug>/unsubscribe` | Tombstone the subscription. |
+| `POST` | `/api/channels/<slug>/unsubscribe` | Tombstone the subscription (history retained; hidden from that agent). |
 | `PATCH` | `/api/channels/<slug>` | LWW edit of `name`/`description`/`archived`. |
 | `DELETE` | `/api/channels/<slug>` | Tombstone a channel (creator only). |
 
@@ -58,26 +58,40 @@ Base: `/api`. All bodies JSON. Errors use the refusal shape in §5.
 
 | Method | Route | Purpose |
 |---|---|---|
-| `POST` | `/api/messages` | Send. Body = envelope minus server-set fields. |
-| `GET` | `/api/messages` | Query: `?channel=&recipient=&class=&since=&limit=`. |
-| `GET` | `/api/messages/<id>` | One message + per-recipient delivery state. |
-| `GET` | `/api/replies` | **Operator inbox**: messages with `recipient = agent_operator`, newest first. Each carries `sender.agent_id`/`agent_key` (which agent replied) and its `channel` tag. `?since=&limit=`. |
-| `GET` | `/api/stream` | **SSE** of new messages for subscribed channels + this agent's DMs + operator replies. |
+| `POST` | `/api/messages` | Send. Body `{class, channel, recipients?, body, payload?, silent?, from_session?}` (V-3). |
+| `GET` | `/api/messages` | History for the caller: `?channel=&class=&since=&before=&limit=`. Response `{messages, next}` newest-first; default `limit=5`, max 100, cursor `before` + opaque `next` RFC3339 timestamp (V-5). |
+| `GET` | `/api/messages/<id>` | One message + per-recipient delivery state; agent caller must be able to see it (else `404`). |
+| `GET` | `/api/replies` | **Operator inbox**: DMs whose `recipients` include `agent_operator`, newest first. Each carries `sender.agent_id`/`agent_key` and its `channel`. `?since=&limit=`. |
+| `GET` | `/api/stream` | **SSE** of new messages visible to the caller: operator sees all; agent sees channel-scoped messages it is a member for (DM only as sender/recipient). |
 
 `POST /api/messages` sets `id`, `created_at`, `origin_node`, and `sender` from the caller; the
-client supplies `class`, target(s), `body`, optional `payload` and `silent`.
+client supplies `class`, required `channel` slug, optional `recipients: [agent_id...]` (dm only),
+`body`, optional `payload` and `silent`. Legacy `recipient`/`to` keys are not part of the wire
+shape.
 
-**Identity on send (CR-001).** The body carries `from_session` (the sender's OpenCode session
-id) and `to` (an agent_id, username, session id, or `all`). The server resolves `from_session` to
-an agent — registering it on first sight — and `to` by the protocol §1 addressing table. The
-`recipient` and `channel` keys remain accepted for the UI. A client-supplied `sender` is ignored
-(A-3).
+**Identity on send.** The body may carry `from_session` (the sender's OpenCode session id),
+which resolves to an agent — registering it on first sight. Otherwise the local caller from
+`X-Agent-Id` (or the operator when absent) is the sender. A client-supplied `sender`, `id`, or
+`created_at` is ignored (A-3).
+
+**Membership (WP-M12, V-1/V-2).** An agent sender must be actively subscribed to `channel`;
+otherwise `403 not_member` (`agent is not subscribed to channel '<slug>'`). For `dm`, every
+recipient must resolve to an existing non-deleted agent and be an active channel member; else
+`403 not_member` and nothing is written. `broadcast`/`notification` forbid `recipients` and must
+name a channel; `channel` class is rejected (`422`). Operator sends bypass only the sender-side
+membership check. Unknown channel slug is `404`.
+
+**History visibility and pagination (V-2/V-5).** `GET /api/messages` uses the caller identity
+(`X-Agent-Id`; absent = operator): an agent sees only messages in channels it actively subscribes
+to and, for `dm`, only where it is sender or a recipient. A non-member querying a channel gets an
+empty `messages` list (no leak). Order is newest-first (`created_at DESC, id DESC`). `limit`
+defaults to 5 and clamps to 1..=100; invalid `class`/`since`/`before`/`limit` is `422 invalid_body`.
+If more rows exist, `next` is the last returned message's RFC3339 `created_at` and the next page
+passes `before=<next>`; otherwise `next: null`.
 
 **Operator identity.** The local API resolves the caller as `agent_operator` when the request
-comes from the UI (loopback + UI token) and no `from_session` is present. An agent posting a
-reply sets `to=agent_operator` (or the operator username) and the server stamps the agent's own
-`sender` from its session. A message to `agent_operator` is never enqueued for OpenCode delivery;
-it is surfaced by `/api/replies`.
+comes from the UI (loopback + UI token) and no `X-Agent-Id`/`from_session` is present. A message
+to `agent_operator` is never enqueued for OpenCode delivery; it is surfaced by `/api/replies`.
 
 ### Wake + interrupt (CR-002)
 
@@ -88,9 +102,11 @@ it is surfaced by `/api/replies`.
 
 `target` is any address from `protocol.md` §1 (username, session, agent_id). `wake` starts
 `opencode run --auto -s <session>` **in the target's directory** (W-2) and returns immediately;
-the agent's reply arrives as a normal `dm`. `interrupt` appends an auditable `notification`
-(payload `{event:"interrupt", by, reason, interrupted}`) so every node knows who stopped whom
-(I-2). An already-idle target returns `interrupted:false`, not an error (I-1).
+the agent's reply arrives as a normal `dm`. `interrupt` appends an auditable channel-scoped `dm`
+(payload `{event:"interrupt", by, reason, interrupted}`) from the requester agent to the target
+when they share an active channel, so nodes record who stopped whom (I-2); when the requester is
+the operator or no shared channel exists the audit is skipped and logged (WP-M12: no global
+notifications). An already-idle target returns `interrupted:false`, not an error (I-1).
 
 ### Spawn (WP-M10)
 
@@ -104,7 +120,7 @@ the agent's reply arrives as a normal `dm`. `interrupt` appends an auditable `no
 |---|---|---|
 | `GET` | `/api/health` | `{ status, node_id, node_name, hostname, os_user, version, peers: n, uptime_s }` — for cloudflared; `node_name` falls back to the short node id when blank. |
 | `GET` | `/api/node` | The local node's profile (WP-M09); `404` if none written yet. |
-| `GET` | `/api/nodes` | All known node profiles + `addr`/`enabled` joined from the peer table (self: `addr` = local bind, `enabled=true`; unknown: `addr=null`, `enabled=false`). |
+| `GET` | `/api/nodes` | All known node profiles + `addr`/`enabled` joined from the peer table (self: `addr` = local bind, `enabled=true`; unknown: `addr=null`, `enabled=false`) + `is_self` true on the caller's owning node (operator: local node) (V-7). |
 | `POST` | `/api/node` | `{ from_session?, name?, description? }` — update the local profile (N-3: operator or a local agent only); absent fields unchanged, empty string allowed. |
 | `GET` | `/api/peers` | This node's peer table + per-peer lag. |
 | `POST` | `/api/peers` | Add a peer `{ node_id, addr }`. |
@@ -141,8 +157,10 @@ data: { <envelope> }
 
 ```
 
-- Emits when a message lands in the local replica and is addressed to the caller's subscribed
-  channels, a DM to the caller, or a broadcast/notification.
+- Emits when a message lands in the local replica and is visible to the caller: operator sees
+  all; an agent needs an active subscription to the message's `channel` and, for `dm`, must be
+  the sender or a recipient. `broadcast`/`notification` go to every active channel member (no
+  self-echo delivery/wake).
 - The browser UI uses this for live updates; the CLI can ignore it.
 - One subscription per connection; the client reconnects on drop. No replay: `GET /api/messages`
   is the backfill.
@@ -162,7 +180,9 @@ Every non-2xx local response:
 | `invalid_channel_slug` | 422 | charset/length |
 | `channel_exists` | 409 | create with a taken slug |
 | `ambiguous_agent` | 409 | `agent_key` matches >1; includes `didYouMean[]` |
-| `invalid_target` | 422 | class needs a target it lacks |
+| `invalid_target` | 422 | class needs a target it lacks, or forbids one (`dm` recipients; `broadcast`/`notification` recipients; missing notification payload) |
+| `not_member` | 403 | agent is not an active member of the channel (send, DM recipient, channel/member/history discovery) |
+| `invalid_body` | 422 | malformed body, unknown class, missing channel, or bad history query parameter |
 | `payload_too_large` | 413 | body/payload bytes over the cap |
 | `not_found` | 404 | unknown id/slug |
 | `unauthorized` | 401 | bad/missing peer secret |

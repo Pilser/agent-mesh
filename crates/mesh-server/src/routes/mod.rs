@@ -78,7 +78,7 @@ async fn api_route(state: &Arc<AppState>, req: Request<Incoming>) -> HttpRespons
         Some("spawn") if method == Method::POST => spawn::spawn(state.clone(), req).await,
         Some("wake") if method == Method::POST => action::wake(state.clone(), req).await,
         Some("interrupt") if method == Method::POST => action::interrupt(state.clone(), req).await,
-        Some("messages") => messages_route(state.clone(), &method, rest, &query, req).await,
+        Some("messages") => messages_route(state.clone(), &caller, &method, rest, &query, req).await,
         Some("replies") if method == Method::GET => messages::replies(state.clone(), &query).await,
         Some("stream") if method == Method::GET => stream::handle(state.clone(), &caller).await,
         Some("health") if method == Method::GET => peers::health(state.clone(), &query).await,
@@ -87,7 +87,7 @@ async fn api_route(state: &Arc<AppState>, req: Request<Incoming>) -> HttpRespons
         // the request parts itself (same pattern as action.rs wake/interrupt);
         // the `caller` computed above is not needed here.
         Some("node") if method == Method::POST => nodes::update(state.clone(), req).await,
-        Some("nodes") if method == Method::GET => nodes::list(state.clone()).await,
+        Some("nodes") if method == Method::GET => nodes::list(state.clone(), &caller).await,
         Some("peers") => peers_route(state.clone(), &method, rest, &query, req).await,
         Some("sync") if rest.get(1).copied() == Some("status") && method == Method::GET => {
             peers::sync_status(state.clone()).await
@@ -107,7 +107,7 @@ async fn agents_route(
 ) -> HttpResponse {
     if rest.len() == 1 {
         if method == Method::GET {
-            return agents::list(state.clone(), query).await;
+            return agents::list(state.clone(), caller, query).await;
         }
         if method == Method::POST {
             return agents::register(state.clone(), req).await;
@@ -116,7 +116,7 @@ async fn agents_route(
     }
     if rest.len() == 2 {
         return match *method {
-            Method::GET => agents::get(state.clone(), rest[1]).await,
+            Method::GET => agents::get(state.clone(), caller, rest[1]).await,
             Method::DELETE => agents::delete(state.clone(), caller, rest[1]).await,
             _ => crate::respond::method_not_allowed(),
         };
@@ -143,14 +143,14 @@ async fn channels_route(
 ) -> HttpResponse {
     if rest.len() == 1 {
         return match *method {
-            Method::GET => channels::list(state.clone(), query).await,
+            Method::GET => channels::list(state.clone(), caller, query).await,
             Method::POST => channels::create(state.clone(), caller, req).await,
             _ => crate::respond::method_not_allowed(),
         };
     }
     if rest.len() == 2 {
         return match *method {
-            Method::GET => channels::get(state.clone(), rest[1]).await,
+            Method::GET => channels::get(state.clone(), caller, rest[1]).await,
             Method::PATCH => channels::patch(state.clone(), caller, rest[1], req).await,
             Method::DELETE => channels::delete(state.clone(), caller, rest[1]).await,
             _ => crate::respond::method_not_allowed(),
@@ -168,6 +168,7 @@ async fn channels_route(
 
 async fn messages_route(
     state: Arc<AppState>,
+    caller: &crate::auth::Caller,
     method: &Method,
     rest: &[&str],
     query: &HashMap<String, String>,
@@ -175,13 +176,13 @@ async fn messages_route(
 ) -> HttpResponse {
     if rest.len() == 1 {
         return match *method {
-            Method::GET => messages::list(state.clone(), query).await,
+            Method::GET => messages::list(state.clone(), caller, query).await,
             Method::POST => messages::send(state.clone(), req).await,
             _ => crate::respond::method_not_allowed(),
         };
     }
     if rest.len() == 2 && *method == Method::GET {
-        return messages::get(state.clone(), rest[1]).await;
+        return messages::get(state.clone(), caller, rest[1]).await;
     }
     crate::respond::not_found("route")
 }

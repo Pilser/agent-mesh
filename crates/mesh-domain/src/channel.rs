@@ -1,4 +1,5 @@
-//! Channel metadata. The slug is validated, never rewritten.
+//! Channel metadata (WP-M12: every message belongs to a channel). The slug is
+//! validated, never rewritten.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};

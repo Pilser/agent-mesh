@@ -16,13 +16,15 @@ recipient.node_id == self.node_id   → deliver now, pin to local delivery queue
 recipient.node_id != self.node_id   → only sync; the peer's delivery queue picks it up on apply
 ```
 
-A `channel` or `broadcast` message fans out to the resolved set of recipients; each recipient is
-routed by the same rule. From the sender's point of view there is one message; from the mesh's
-point of view there are N delivery intents, one per hosting node.
+A `broadcast` or `notification` message fans out to the resolved active subscribers of its
+channel; a `dm` targets its explicit `recipients`. Each recipient is routed by the same rule.
+From the sender's point of view there is one message; from the mesh's point of view there are N
+delivery intents, one per hosting node. No class echoes a delivery/wake back to its own sender.
+Non-members are never targeted (WP-M12 V-1/V-2).
 
 **The operator is never delivered to.** The reserved `agent_operator` identity (`protocol.md` §6)
-has no OpenCode session. A message whose `recipient = agent_operator` gets **no delivery intent**
-on any node; it is read by the UI via `GET /api/replies`.
+has no OpenCode session. A `dm` whose `recipients` includes `agent_operator` gets **no delivery
+intent** on any node; it is read by the UI via `GET /api/replies`.
 
 **Dedup:** a delivery intent is keyed `(message_id, agent_id)`. Applying the same message twice
 (possible in full mesh) inserts one intent because of `ON CONFLICT DO NOTHING`.
@@ -66,9 +68,17 @@ The body is delivered as a single `text` with a machine-readable prefix line, th
 body. The prefix is generated **once** by this contract; agents must not hand-write it.
 
 ```
-[mesh:<class> channel=<slug|-> from=<agent_key> msg=<msg_id>]
+[mesh:<class> channel=<slug> from=<agent_key> msg=<msg_id>]
 <body>
 ```
+
+`class` is `dm` | `broadcast` | `notification`, and `<slug>` is always the
+message's required channel (never `-`).
+
+Internal audit messages (spawn, bootstrap failure, interrupt) are channel-scoped
+`dm` messages inside a shared active channel between the two agents; when no
+shared channel exists the audit is skipped and logged rather than emitted as a
+global notification (WP-M12).
 
 | `silent` | `delivery` |
 |---|---|
@@ -122,7 +132,8 @@ port choice. Auto-start never blocks the delivery loop and failures are ignored.
 
 Delivery intents are local to the recipient's node, so a remote sender's node shows no local
 delivery rows for that message. To close the loop, the recipient's node appends a receipt
-`notification` message back to the original sender when a delivery transitions to a notable state:
+`dm` message inside the original message's `channel` back to the original sender when a
+delivery transitions to a notable state:
 
 | Trigger | Receipt `state` | Notes |
 |---|---|---|
@@ -136,9 +147,12 @@ Receipt rules:
   already sees delivery state via `GET /api/messages/<id>` (`deliveries`).
 - The reserved operator sender never gets a receipt, and messages whose payload has
   `event == "delivery_receipt"` never produce a receipt (no receipt-of-receipt loops).
-- The receipt envelope is `class: "notification"`, `channel: null`, `recipient: <original sender>`,
-  `sender` = the target agent's profile (`agent_id`, `agent_key`, `node_id`), `silent: true`,
-  `origin_node` = the local node, `id` = a fresh `msg_`.
+- The receipt envelope is `class: "dm"`, `channel: <original message's channel>`,
+  `recipients: [<original sender agent_id>]`, `sender` = the target agent's profile
+  (`agent_id`, `agent_key`, `node_id`), `silent: true`, `origin_node` = the local node,
+  `id` = a fresh `msg_`. Visibility is therefore sender ∪ recipient inside that channel.
+- Before emitting, the node checks the original sender is still an active member of the
+  channel; if not, the receipt is skipped (V-1/V-2).
 - Receipt `payload`:
 
   ```json
@@ -163,7 +177,7 @@ Receipt rules:
 ## 6. Delivery across sync boundaries
 The subtle case, stated once because two WPs depend on it:
 
-1. Agent X on node A sends a `channel` message to `#shop-backend`.
+1. Agent X on node A sends a `broadcast` message to `#shop-backend`.
 2. Node A resolves the subscriber set from its replica (all agents, all nodes).
 3. For each subscriber whose `node_id == A`, A inserts a local delivery intent.
 4. A logs the message op and pushes it to every peer.

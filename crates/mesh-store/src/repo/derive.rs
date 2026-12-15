@@ -35,8 +35,9 @@ pub(crate) async fn derive_remote_deliveries(
 ) -> Result<(), StoreError> {
     let candidates = recipient_set(conn, env).await?;
     for agent_id in candidates {
-        // invariant: D-2 — fan-out never echoes a message back to its sender;
-        // explicit targets to self (DM, Notification with recipient) still work.
+        // invariant: D-2 — channel fan-out (broadcast/notification) never
+        // echoes a message back to its sender; an explicit DM to self still
+        // works (Dm is not fan-out).
         if is_fanout(env) && agent_id == env.sender.agent_id {
             continue;
         }
@@ -54,13 +55,9 @@ pub(crate) async fn derive_remote_deliveries(
 }
 
 /// Whether the envelope fans out to a computed set of recipients rather than
-/// an explicit target. Fan-out classes never echo back to their own sender.
+/// an explicit DM recipient list. Fan-out classes never echo back to sender.
 fn is_fanout(env: &Envelope) -> bool {
-    match env.class {
-        MessageClass::Channel | MessageClass::Broadcast => true,
-        MessageClass::Notification => env.recipient.is_none(),
-        MessageClass::Dm => false,
-    }
+    matches!(env.class, MessageClass::Broadcast | MessageClass::Notification)
 }
 
 /// Is `agent_id` a live agent hosted on this node?
@@ -86,27 +83,26 @@ async fn is_local_agent(
     }
 }
 
-/// Recipient set from the envelope, mirroring `resolve_targets` in
-/// `mesh-server`'s message routes (the local send path).
+/// Recipient set from the envelope:
+/// - `dm` → explicit `recipients` (deduplicated, order preserved).
+/// - `broadcast` / `notification` → active subscribers of `channel` (unknown
+///   or deleted channel → none).
 async fn recipient_set(
     conn: &MutexGuard<'_, Connection>,
     env: &Envelope,
 ) -> Result<Vec<AgentId>, StoreError> {
     match env.class {
-        MessageClass::Dm => Ok(env.recipient.iter().cloned().collect()),
-        MessageClass::Channel => match env.channel.as_deref() {
-            Some(slug) => channel_subscribers(conn, slug).await,
-            None => Ok(Vec::new()),
-        },
-        MessageClass::Broadcast => all_agents(conn).await,
-        MessageClass::Notification => {
-            if let Some(r) = &env.recipient {
-                Ok(vec![r.clone()])
-            } else if let Some(slug) = env.channel.as_deref() {
-                channel_subscribers(conn, slug).await
-            } else {
-                all_agents(conn).await
+        MessageClass::Dm => {
+            let mut out = Vec::new();
+            for r in &env.recipients {
+                if !out.contains(r) {
+                    out.push(r.clone());
+                }
             }
+            Ok(out)
+        }
+        MessageClass::Broadcast | MessageClass::Notification => {
+            channel_subscribers(conn, &env.channel).await
         }
     }
 }
@@ -145,20 +141,3 @@ async fn channel_subscribers(
     Ok(out)
 }
 
-/// All live agents (mirrors `list_agents`, which filters `deleted = 0`).
-async fn all_agents(
-    conn: &MutexGuard<'_, Connection>,
-) -> Result<Vec<AgentId>, StoreError> {
-    let mut rows = conn
-        .query(
-            "SELECT agent_id FROM agents WHERE deleted = 0",
-            Params::Positional(vec![]),
-        )
-        .await
-        .map_err(StoreError::db)?;
-    let mut out = Vec::new();
-    while let Some(row) = rows.next().await.map_err(StoreError::db)? {
-        out.push(convert::agent_id(&row.get_value(0).map_err(StoreError::db)?)?);
-    }
-    Ok(out)
-}

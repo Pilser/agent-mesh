@@ -14,9 +14,9 @@ use crate::{
 fn sample_envelope() -> Envelope {
     Envelope {
         id: MsgId::new("msg_01J00000000000000000000000"),
-        class: MessageClass::Channel,
-        channel: Some("shop-backend".to_owned()),
-        recipient: None,
+        class: MessageClass::Broadcast,
+        channel: "shop-backend".to_owned(),
+        recipients: Vec::new(),
         sender: Sender {
             agent_id: AgentId::new("3f2a0000-0000-4000-8000-000000000000"),
             agent_key: "planner@agent-mesh".to_owned(),
@@ -63,19 +63,29 @@ fn p2_class_target_table() {
     let payload = json!({"event": "deploy.finished"});
 
     // Legal shapes.
-    assert!(validate_class_target(MessageClass::Dm, None, Some(&agent), None).is_ok());
-    assert!(validate_class_target(MessageClass::Dm, Some("shop-backend"), Some(&agent), None).is_ok());
-    assert!(validate_class_target(MessageClass::Channel, Some("shop-backend"), None, None).is_ok());
-    assert!(validate_class_target(MessageClass::Broadcast, None, None, None).is_ok());
-    assert!(validate_class_target(MessageClass::Broadcast, Some("shop-backend"), Some(&agent), None).is_ok());
-    assert!(validate_class_target(MessageClass::Notification, None, None, Some(&payload)).is_ok());
-    assert!(validate_class_target(MessageClass::Notification, Some("shop-backend"), Some(&agent), Some(&payload)).is_ok());
+    assert!(validate_class_target(MessageClass::Dm, "shop-backend", &[agent.clone()], None).is_ok());
+    assert!(validate_class_target(MessageClass::Broadcast, "shop-backend", &[], None).is_ok());
+    assert!(validate_class_target(MessageClass::Notification, "shop-backend", &[], Some(&payload)).is_ok());
 
     // Missing or extra targets.
-    assert!(validate_class_target(MessageClass::Dm, None, None, None).is_err());
-    assert!(validate_class_target(MessageClass::Channel, None, None, None).is_err());
-    assert!(validate_class_target(MessageClass::Channel, Some("shop-backend"), Some(&agent), None).is_err());
-    assert!(validate_class_target(MessageClass::Notification, None, None, None).is_err());
+    assert!(validate_class_target(MessageClass::Dm, "shop-backend", &[], None).is_err());
+    assert!(
+        validate_class_target(MessageClass::Dm, "shop-backend", &[agent.clone(), agent.clone()], None)
+            .is_err()
+    );
+    assert!(validate_class_target(MessageClass::Broadcast, "shop-backend", &[agent.clone()], None).is_err());
+    assert!(validate_class_target(MessageClass::Notification, "shop-backend", &[], None).is_err());
+    assert!(validate_class_target(MessageClass::Notification, "shop-backend", &[agent.clone()], Some(&payload)).is_err());
+
+    // Channel is required and must be a valid slug for every class.
+    assert!(matches!(
+        validate_class_target(MessageClass::Broadcast, "", &[], None),
+        Err(DomainError::InvalidSlug(_))
+    ));
+    assert!(matches!(
+        validate_class_target(MessageClass::Dm, "Bad_Slug", &[agent], None),
+        Err(DomainError::InvalidSlug(_))
+    ));
 }
 
 #[test]
@@ -155,24 +165,36 @@ fn envelope_validate_uses_domain_rules() {
     let mut envelope = sample_envelope();
     assert_eq!(envelope.validate(), Ok(()));
 
+    envelope.channel = "Bad_Slug".to_owned();
+    assert!(matches!(envelope.validate(), Err(DomainError::InvalidSlug(_))));
+    envelope.channel = "shop-backend".to_owned();
+
+    let agent = AgentId::new("3f2a0000-0000-4000-8000-000000000000");
     envelope.class = MessageClass::Dm;
-    envelope.recipient = None;
+    envelope.recipients = Vec::new();
     assert!(matches!(envelope.validate(), Err(DomainError::InvalidTarget(_))));
 
-    envelope.recipient = Some(AgentId::new("3f2a0000-0000-4000-8000-000000000000"));
+    envelope.recipients = vec![agent.clone(), agent.clone()];
+    assert!(matches!(envelope.validate(), Err(DomainError::InvalidTarget(_))));
+
+    envelope.recipients = vec![agent.clone()];
     envelope.body = "x".repeat(262_145);
     assert!(matches!(envelope.validate(), Err(DomainError::TooLarge { .. })));
+    envelope.body = "schema migration is on staging".to_owned();
+    assert_eq!(envelope.validate(), Ok(()));
 
     let mut notification = sample_envelope();
     notification.class = MessageClass::Notification;
     assert!(matches!(notification.validate(), Err(DomainError::InvalidTarget(_))));
     notification.payload = Some(json!({"event": "deploy.finished"}));
     assert_eq!(notification.validate(), Ok(()));
+    notification.recipients = vec![agent];
+    assert!(matches!(notification.validate(), Err(DomainError::InvalidTarget(_))));
 }
 
 #[test]
 fn envelope_serde_round_trip_is_byte_identical() {
-    let expected = r#"{"id":"msg_01J00000000000000000000000","class":"channel","channel":"shop-backend","recipient":null,"sender":{"agent_id":"3f2a0000-0000-4000-8000-000000000000","agent_key":"planner@agent-mesh","node_id":"9c1e0000-0000-4000-8000-000000000000"},"body":"schema migration is on staging","payload":null,"silent":false,"created_at":"2026-12-04T10:00:00Z","origin_node":"9c1e0000-0000-4000-8000-000000000000"}"#;
+    let expected = r#"{"id":"msg_01J00000000000000000000000","class":"broadcast","channel":"shop-backend","recipients":[],"sender":{"agent_id":"3f2a0000-0000-4000-8000-000000000000","agent_key":"planner@agent-mesh","node_id":"9c1e0000-0000-4000-8000-000000000000"},"body":"schema migration is on staging","payload":null,"silent":false,"created_at":"2026-12-04T10:00:00Z","origin_node":"9c1e0000-0000-4000-8000-000000000000"}"#;
 
     let first = serde_json::to_string(&sample_envelope()).unwrap();
     assert_eq!(first, expected, "all fields present; nulls are explicit");
@@ -181,14 +203,15 @@ fn envelope_serde_round_trip_is_byte_identical() {
     assert_eq!(first, second, "round-trip must be byte-identical");
     assert_eq!(back, sample_envelope());
 
-    // Null vs a present value must survive a round-trip too.
-    let mut notification = sample_envelope();
-    notification.class = MessageClass::Notification;
-    notification.channel = None;
-    notification.payload = Some(json!({"event": "build.failed", "ok": false}));
-    let first = serde_json::to_string(&notification).unwrap();
-    assert!(first.contains("\"channel\":null"));
-    assert!(first.contains("\"recipient\":null"));
+    // Present recipients and payload must survive a round-trip too.
+    let mut dm = sample_envelope();
+    dm.class = MessageClass::Dm;
+    dm.recipients = vec![AgentId::new("3f2a0000-0000-4000-8000-000000000000")];
+    dm.payload = Some(json!({"event": "build.failed", "ok": false}));
+    let first = serde_json::to_string(&dm).unwrap();
+    assert!(first.contains("\"class\":\"dm\""));
+    assert!(first.contains("\"channel\":\"shop-backend\""));
+    assert!(first.contains("\"recipients\":[\"3f2a0000-0000-4000-8000-000000000000\"]"));
     assert!(first.contains("\"payload\":{\"event\":\"build.failed\",\"ok\":false}"));
     let back: Envelope = serde_json::from_str(&first).unwrap();
     assert_eq!(serde_json::to_string(&back).unwrap(), first);

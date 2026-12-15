@@ -101,8 +101,8 @@ fn envelope() -> Envelope {
     Envelope {
         id: MsgId::mint(),
         class: MessageClass::Dm,
-        channel: None,
-        recipient: Some(AgentId::mint()),
+        channel: "general".into(),
+        recipients: vec![AgentId::mint()],
         sender: Sender {
             agent_id: AgentId::mint(),
             agent_key: "agent@repo".into(),
@@ -180,7 +180,7 @@ async fn invariant_migrate_reopen_stable_wal() {
         let guard = store.conn.lock().await;
         let mut rows = guard.query("PRAGMA user_version", ()).await.unwrap();
         let row = rows.next().await.unwrap().unwrap();
-        assert_eq!(convert::i64_value(&row.get_value(0).unwrap()).unwrap(), 3);
+        assert_eq!(convert::i64_value(&row.get_value(0).unwrap()).unwrap(), 4);
     }
     drop(store);
 

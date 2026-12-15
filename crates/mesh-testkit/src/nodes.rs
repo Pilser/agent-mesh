@@ -65,14 +65,14 @@ pub fn envelope_msg(
     node: &NodeId,
     sender: &AgentId,
     class: MessageClass,
-    channel: Option<String>,
-    recipient: Option<AgentId>,
+    channel: &str,
+    recipients: Vec<AgentId>,
 ) -> Envelope {
     Envelope {
         id: mesh_domain::MsgId::mint(),
         class,
-        channel,
-        recipient,
+        channel: channel.to_owned(),
+        recipients,
         sender: Sender {
             agent_id: sender.clone(),
             agent_key: "k@r".to_owned(),

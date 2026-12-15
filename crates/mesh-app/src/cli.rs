@@ -1,65 +1,41 @@
-//! WP-M07 CLI subcommand implementations — thin clients of the local API.
+//! WP-M07/WP-M12 CLI subcommand implementations — thin clients of the local API.
 
-use serde::Serialize;
+mod feed;
+mod send;
+
+pub use feed::{feed, feed_path};
+pub use send::{resolve_recipients, send, validate_send, SendRequest};
+
 use serde_json::{json, Value};
 
 use crate::client::{ApiClient, CliError};
 
-/// The frozen client-supplied send body. Server-set fields (`id`, `sender`,
-/// `created_at`, `origin_node`) are intentionally absent (A-3).
-#[derive(Debug, Serialize)]
-pub struct SendRequest {
-    pub class: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub recipient: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub channel: Option<String>,
-    pub body: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub payload: Option<Value>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub silent: bool,
-    /// The sender's OpenCode session id; the server resolves it to an agent and
-    /// stamps `sender` from it (api.md §2 identity on send).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub from_session: Option<String>,
-    /// Recipient form: agent_id, username, session id, or `all` (broadcast/
-    /// notification only). Resolved by the protocol §1 addressing table.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub to: Option<String>,
-}
-
-impl SendRequest {
-    pub fn new(
-        class: String,
-        recipient: Option<String>,
-        channel: Option<String>,
-        body: String,
-        payload: Option<Value>,
-        silent: bool,
-        from_session: Option<String>,
-        to: Option<String>,
-    ) -> Self {
-        Self {
-            class,
-            recipient,
-            channel,
-            body,
-            payload,
-            silent,
-            from_session,
-            to,
-        }
-    }
-
-    pub fn as_value(&self) -> Result<Value, CliError> {
-        Ok(serde_json::to_value(self)?)
-    }
-}
-
-fn print_json(v: &Value) -> Result<(), CliError> {
+pub(crate) fn print_json(v: &Value) -> Result<(), CliError> {
     println!("{}", serde_json::to_string_pretty(v)?);
     Ok(())
+}
+
+/// Resolve `--session` to an agent_id and return a client carrying that
+/// `X-Agent-Id`. Without a session, fall back to the client's configured
+/// agent (`--agent`/`MESH_AGENT_ID`); when neither exists and `gerund` is
+/// given, warn on stderr that the operation runs as the operator.
+pub(crate) async fn scoped_session(
+    client: &ApiClient,
+    session: Option<&str>,
+    gerund: Option<&str>,
+) -> Result<Option<ApiClient>, CliError> {
+    if let Some(sid) = session {
+        let agent_id = resolve_agent_id_by_session(client, sid).await?;
+        return Ok(Some(client.with_agent_id(&agent_id)));
+    }
+    if let Some(gerund) = gerund {
+        if !client.has_agent() {
+            eprintln!(
+                "warning: no agent identity given (--session/--agent); {gerund} as operator"
+            );
+        }
+    }
+    Ok(None)
 }
 
 pub async fn status(client: &ApiClient) -> Result<(), CliError> {
@@ -74,9 +50,12 @@ pub async fn node(client: &ApiClient) -> Result<(), CliError> {
     print_json(&v)
 }
 
-/// WP-M09: list all known node profiles (`GET /api/nodes`).
-pub async fn nodes(client: &ApiClient) -> Result<(), CliError> {
-    let v = client.get("/api/nodes").await?;
+/// WP-M09/WP-M12: list all known node profiles (`GET /api/nodes`). Optional
+/// `--session` scopes the caller so the response marks their node `is_self`.
+pub async fn nodes(client: &ApiClient, session: Option<&str>) -> Result<(), CliError> {
+    let scoped = scoped_session(client, session, Some("listing nodes")).await?;
+    let acting = scoped.as_ref().unwrap_or(client);
+    let v = acting.get("/api/nodes").await?;
     print_json(&v)
 }
 
@@ -105,12 +84,21 @@ pub async fn node_update(
     print_json(&v)
 }
 
-pub async fn agents(client: &ApiClient, channel: Option<&str>) -> Result<(), CliError> {
+/// WP-M12: list agents visible to the caller (self + co-members for an agent;
+/// all for the operator). `--channel` lists that channel's active members and
+/// requires membership.
+pub async fn agents(
+    client: &ApiClient,
+    channel: Option<&str>,
+    session: Option<&str>,
+) -> Result<(), CliError> {
+    let scoped = scoped_session(client, session, Some("listing agents")).await?;
+    let acting = scoped.as_ref().unwrap_or(client);
     let path = match channel {
         Some(c) => format!("/api/agents?channel={c}"),
         None => "/api/agents".to_string(),
     };
-    let v = client.get(&path).await?;
+    let v = acting.get(&path).await?;
     print_json(&v)
 }
 
@@ -135,18 +123,42 @@ pub async fn peers_remove(client: &ApiClient, id: &str) -> Result<(), CliError> 
     print_json(&v)
 }
 
-pub async fn channels_list(client: &ApiClient) -> Result<(), CliError> {
-    let v = client.get("/api/channels").await?;
+/// WP-M12: list channels visible to the caller (agent: subscribed minimal
+/// cards; operator: full list).
+pub async fn channels_list(client: &ApiClient, session: Option<&str>) -> Result<(), CliError> {
+    let scoped = scoped_session(client, session, Some("listing channels")).await?;
+    let acting = scoped.as_ref().unwrap_or(client);
+    let v = acting.get("/api/channels").await?;
     print_json(&v)
 }
 
+/// WP-M12: one channel + subscriber_count (member-only for an agent).
+pub async fn channels_get(
+    client: &ApiClient,
+    slug: &str,
+    session: Option<&str>,
+) -> Result<(), CliError> {
+    let scoped = scoped_session(client, session, Some("reading a channel")).await?;
+    let acting = scoped.as_ref().unwrap_or(client);
+    let v = acting.get(&format!("/api/channels/{slug}")).await?;
+    print_json(&v)
+}
+
+/// Create a channel. With an agent identity (session/--agent) the server
+/// attributes `creator_agent` and auto-subscribes the creator.
 pub async fn channels_create(
     client: &ApiClient,
     slug: &str,
     description: &str,
+    session: Option<&str>,
 ) -> Result<(), CliError> {
-    let v = client
-        .post("/api/channels", json!({ "slug": slug, "description": description }))
+    let scoped = scoped_session(client, session, Some("creating a channel")).await?;
+    let acting = scoped.as_ref().unwrap_or(client);
+    let v = acting
+        .post(
+            "/api/channels",
+            json!({ "slug": slug, "description": description }),
+        )
         .await?;
     print_json(&v)
 }
@@ -162,27 +174,13 @@ async fn channel_subscription(
     session: Option<&str>,
     verb: &str,
 ) -> Result<(), CliError> {
-    let scoped;
-    let acting: &ApiClient = match session {
-        Some(sid) => {
-            let agent_id = resolve_agent_id_by_session(client, sid).await?;
-            scoped = client.with_agent_id(&agent_id);
-            &scoped
-        }
-        None => {
-            if !client.has_agent() {
-                let gerund = if verb == "subscribe" {
-                    "subscribing"
-                } else {
-                    "unsubscribing"
-                };
-                eprintln!(
-                    "warning: no agent identity given (--session/--agent); {gerund} as operator"
-                );
-            }
-            client
-        }
+    let gerund = if verb == "subscribe" {
+        "subscribing"
+    } else {
+        "unsubscribing"
     };
+    let scoped = scoped_session(client, session, Some(gerund)).await?;
+    let acting = scoped.as_ref().unwrap_or(client);
     let v = acting
         .post(&format!("/api/channels/{slug}/{verb}"), json!({}))
         .await?;
@@ -203,11 +201,6 @@ pub async fn channels_unsubscribe(
     session: Option<&str>,
 ) -> Result<(), CliError> {
     channel_subscription(client, slug, session, "unsubscribe").await
-}
-
-pub async fn send(client: &ApiClient, req: &SendRequest) -> Result<(), CliError> {
-    let v = client.post("/api/messages", req.as_value()?).await?;
-    print_json(&v)
 }
 
 /// CR-002 A: request a node-policy-gated wake. Body `{ target, from_session,
@@ -291,6 +284,7 @@ pub fn spawn_body(
 /// started}` on success, `{started:false, reason}` when no slot is free
 /// (a 200, distinct from a refusal). Refusals (`{error:{code,message}}`)
 /// surface as `CliError::Api` carrying the server body, like `wake`.
+#[allow(clippy::too_many_arguments)]
 pub async fn spawn(
     client: &ApiClient,
     from_session: &str,
@@ -411,15 +405,6 @@ pub async fn whoami(client: &ApiClient, session: Option<&str>) -> Result<(), Cli
 /// Resolve a handle (agent_id / username / session) to {agent_id, kind}.
 pub async fn resolve(client: &ApiClient, handle: &str) -> Result<(), CliError> {
     let v = client.get(&format!("/api/resolve/{handle}")).await?;
-    print_json(&v)
-}
-
-pub async fn feed(client: &ApiClient, channel: Option<&str>) -> Result<(), CliError> {
-    let path = match channel {
-        Some(c) => format!("/api/messages?channel={c}"),
-        None => "/api/messages".to_string(),
-    };
-    let v = client.get(&path).await?;
     print_json(&v)
 }
 

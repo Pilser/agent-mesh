@@ -12,7 +12,7 @@ use mesh_domain::{Channel, ChannelId, OpId};
 use mesh_store::OpRow;
 use serde::Deserialize;
 
-use crate::auth::Caller;
+use crate::auth::{sender_by_agent_id, sender_operator, Caller};
 use crate::respond::{self, HttpResponse};
 use crate::state::AppState;
 
@@ -22,6 +22,8 @@ struct CreateChannel {
     description: String,
     #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
+    rules: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -32,6 +34,8 @@ struct PatchChannel {
     description: Option<String>,
     #[serde(default)]
     archived: Option<bool>,
+    #[serde(default)]
+    rules: Option<String>,
 }
 
 pub async fn create(state: Arc<AppState>, caller: &Caller, req: Request<Incoming>) -> HttpResponse {
@@ -66,6 +70,7 @@ pub async fn create(state: Arc<AppState>, caller: &Caller, req: Request<Incoming
         slug: input.slug.clone(),
         name: input.name.unwrap_or_else(|| input.slug.clone()),
         description: input.description,
+        rules: input.rules.unwrap_or_default(),
         creator_agent: caller.agent_id.clone(),
         created_at: now,
         archived: false,
@@ -82,6 +87,16 @@ pub async fn create(state: Arc<AppState>, caller: &Caller, req: Request<Incoming
                 {
                     tracing::warn!(err=%e, slug=%ch.slug, "creator auto-subscribe failed");
                 }
+                // Channel rules (best-effort): tell the creator the rules
+                // they just set. Skipped inside when rules are empty.
+                crate::routes::rules::send_rules_dm(
+                    &state,
+                    &ch,
+                    &caller.agent_id,
+                    "create",
+                    &format!("You created #{}:", ch.slug),
+                )
+                .await;
             }
             respond::json_response(StatusCode::CREATED, &ch)
         }
@@ -161,10 +176,26 @@ pub async fn subscribe(state: Arc<AppState>, caller: &Caller, slug: &str) -> Htt
             .apply_local_subscription(&caller.agent_id, &ch.id)
             .await
         {
-            Ok(_) => respond::json_response(
-                StatusCode::OK,
-                &serde_json::json!({ "status": "subscribed" }),
-            ),
+            Ok(_) => {
+                // Channel rules (best-effort): every successful subscribe
+                // call sends the rules dm — including a re-subscribe after
+                // unsubscribe and an already-subscribed no-op call.
+                // Skipped for the operator caller and when rules are empty.
+                if !caller.is_operator {
+                    crate::routes::rules::send_rules_dm(
+                        &state,
+                        &ch,
+                        &caller.agent_id,
+                        "subscribe",
+                        &format!("You subscribed to #{}:", ch.slug),
+                    )
+                    .await;
+                }
+                respond::json_response(
+                    StatusCode::OK,
+                    &serde_json::json!({ "status": "subscribed" }),
+                )
+            }
             Err(_) => respond::internal(),
         },
         Ok(None) => respond::not_found(&format!("channel '{slug}'")),
@@ -234,6 +265,17 @@ pub async fn patch(
         Ok(None) => return respond::not_found(&format!("channel '{slug}'")),
         Err(_) => return respond::internal(),
     };
+    // Rules authorization: only the operator or an active member may
+    // change `rules` (403 not_member, before any write — so a patch that
+    // also touches other fields is refused whole when it touches rules).
+    // Other fields keep the existing (no member check) behaviour.
+    if input.rules.is_some() && !caller.is_operator {
+        match state.store.is_subscribed(&caller.agent_id, slug).await {
+            Ok(true) => {}
+            Ok(false) => return respond::not_member(slug),
+            Err(_) => return respond::internal(),
+        }
+    }
     let mut updated = base.clone();
     if let Some(name) = input.name {
         updated.name = name;
@@ -244,9 +286,38 @@ pub async fn patch(
     if let Some(archived) = input.archived {
         updated.archived = archived;
     }
+    // `Some("")` clears the rules. Unchanged text is not a change (no
+    // notification).
+    let rules_change: Option<String> = match &input.rules {
+        Some(new) if *new != base.rules => Some(new.clone()),
+        _ => None,
+    };
+    if let Some(new) = &input.rules {
+        updated.rules = new.clone();
+    }
     updated.updated_at = Utc::now();
     match state.store.apply_local_channel(&updated).await {
-        Ok(_) => respond::json_response(StatusCode::OK, &updated),
+        Ok(_) => {
+            if let Some(new_rules) = &rules_change {
+                // Notify members (warn-only; the patch already succeeded).
+                let sender = if caller.is_operator {
+                    sender_operator(&state.store).await
+                } else {
+                    match sender_by_agent_id(&state.store, &caller.agent_id).await {
+                        Some(s) => s,
+                        None => sender_operator(&state.store).await,
+                    }
+                };
+                crate::routes::rules::notify_rules_updated(
+                    &state,
+                    &updated,
+                    &sender,
+                    new_rules,
+                )
+                .await;
+            }
+            respond::json_response(StatusCode::OK, &updated)
+        }
         Err(e) => {
             tracing::error!(err=%e, "channel patch failed");
             respond::internal()

@@ -61,6 +61,33 @@ fn self_echo_skipped_for_all_classes() {
     assert!(!skip_self_echo(&sender, &other));
 }
 
+// invariant: duplicate-wake fix — a local recipient successfully enqueued
+// for steer delivery must NOT also get a headless wake (steer already
+// wakes the session; the wake run would duplicate the message unlabeled).
+// Recipients not enqueued (enqueue error / remote) still wake.
+#[test]
+fn wake_targets_skips_enqueued_recipients() {
+    let a = AgentId::new("ag_a");
+    let b = AgentId::new("ag_b");
+    let c = AgentId::new("ag_c");
+    let targets = vec![a.clone(), b.clone(), c.clone()];
+
+    // None enqueued: everyone wakes (unchanged pre-fix behaviour).
+    let none: HashSet<AgentId> = HashSet::new();
+    assert_eq!(wake_targets(&targets, &none), vec![&a, &b, &c]);
+
+    // `b` enqueued (steer): only a and c wake.
+    let some: HashSet<AgentId> = [b.clone()].into_iter().collect();
+    assert_eq!(wake_targets(&targets, &some), vec![&a, &c]);
+
+    // All enqueued: nobody wakes.
+    let all: HashSet<AgentId> = targets.iter().cloned().collect();
+    assert!(wake_targets(&targets, &all).is_empty());
+
+    // Empty targets stays empty.
+    assert!(wake_targets(&[], &some).is_empty());
+}
+
 // invariant: V-5 — default limit 5, hard cap 100, invalid params 422.
 #[test]
 fn list_query_defaults_and_limits() {

@@ -8,6 +8,7 @@ pub mod channels;
 pub mod messages;
 pub mod nodes;
 pub mod peers;
+pub mod rules;
 pub mod spawn;
 pub mod stream;
 

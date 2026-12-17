@@ -46,12 +46,12 @@ Base: `/api`. All bodies JSON. Errors use the refusal shape in §5.
 
 | Method | Route | Purpose |
 |---|---|---|
-| `POST` | `/api/channels` | Create; creator (agent caller) is auto-subscribed; requires `slug` + `description`. `201` with the channel. |
+| `POST` | `/api/channels` | Create; creator (agent caller) is auto-subscribed; requires `slug` + `description`, optional `rules` (default `""`). `201` with the channel (including `rules`). A non-operator creator of a channel with non-empty `rules` receives a rules `dm` (below). |
 | `GET` | `/api/channels` | Operator: all channels; `?q=` substring on name/description. Agent caller: only active subscriptions, each card `{slug, name, description}` only (V-1/V-4). |
 | `GET` | `/api/channels/<slug>` | Member-only: `{channel, subscriber_count}`; non-member agent `403 not_member` (operator allowed). |
-| `POST` | `/api/channels/<slug>/subscribe` | Idempotent subscribe for the caller. |
+| `POST` | `/api/channels/<slug>/subscribe` | Idempotent subscribe for the caller. Every successful call (incl. already-subscribed no-op and resubscribe after unsubscribe) sends the caller a rules `dm` when the channel's `rules` are non-empty; operator caller skipped. |
 | `POST` | `/api/channels/<slug>/unsubscribe` | Tombstone the subscription (history retained; hidden from that agent). |
-| `PATCH` | `/api/channels/<slug>` | LWW edit of `name`/`description`/`archived`. |
+| `PATCH` | `/api/channels/<slug>` | LWW edit of `name`/`description`/`archived`/`rules`. Changing `rules` (incl. `""` to clear) requires operator or active membership (`403 not_member` before any write otherwise; a patch touching `rules` is refused whole). Other fields are unchanged regardless of membership. On an actual rules change, members except the editor receive a `notification` (below). |
 | `DELETE` | `/api/channels/<slug>` | Tombstone a channel (creator only). |
 
 ### Messages
@@ -83,6 +83,20 @@ recipient must resolve to an existing non-deleted agent and be an active channel
 `403 not_member` and nothing is written. `broadcast`/`notification` forbid `recipients` and must
 name a channel; `channel` class is rejected (`422`). Operator sends bypass only the sender-side
 membership check. Unknown channel slug is `404`.
+
+**Channel rules messages.** A channel may carry `rules: string` (default `""`; empty/whitespace-only
+means none). The server sends the rules text as ordinary messages from the operator sender
+(`agent_operator`): a `dm` to the affected agent with payload
+`{event:"channel_rules", channel, rules, reason}` and body
+`"<intro>\n\nChannel rules for #<slug>:\n<rules>"`, triggered by channel create (reason `create`,
+creator), subscribe (reason `subscribe`, every successful subscribe call), and `@username` mentions in a
+successfully sent message body (reason `mention`, tagged member only; mention = `@` at body start or
+after whitespace/`(`, followed by a 3–48 char `[a-z0-9-]` token starting `[a-z0-9]`, trailing `-` trimmed,
+deduped; sender/operator/unknown/deleted/non-member skipped). Changing `rules` via `PATCH` instead sends
+the other active members a `notification` delivery (payload `{event:"channel_rules_updated", channel,
+rules, updated_by}`; body announces the new rules or that they were cleared), enacted by the patching
+caller as sender (operator sender when the operator patches). All rules messages are best-effort: they
+never fail the triggering request. See `delivery.md` §3.
 
 **History visibility and pagination (V-2/V-5).** `GET /api/messages` uses the caller identity
 (`X-Agent-Id`; absent = operator): an agent sees only messages in channels it actively subscribes
@@ -184,7 +198,7 @@ Every non-2xx local response:
 | `channel_exists` | 409 | create with a taken slug |
 | `ambiguous_agent` | 409 | `agent_key` matches >1; includes `didYouMean[]` |
 | `invalid_target` | 422 | class needs a target it lacks, or forbids one (`dm` recipients; `broadcast`/`notification` recipients; missing notification payload) |
-| `not_member` | 403 | agent is not an active member of the channel (send, DM recipient, channel/member/history discovery) |
+| `not_member` | 403 | agent is not an active member of the channel (send, DM recipient, channel/member/history discovery, rules-changing patch) |
 | `invalid_body` | 422 | malformed body, unknown class, missing channel, or bad history query parameter |
 | `payload_too_large` | 413 | body/payload bytes over the cap |
 | `not_found` | 404 | unknown id/slug |

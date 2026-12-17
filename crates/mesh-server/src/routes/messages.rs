@@ -185,16 +185,25 @@ pub async fn send(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse 
     }
 
     // Enqueue a delivery intent per local, non-operator, non-self target
-    // (D-1, D-5; no self-echo or self-wake for any class).
+    // (D-1, D-5; no self-echo or self-wake for any class). Local recipients
+    // successfully enqueued are tracked: steer delivery will wake their
+    // session, so the headless wake hook below must skip them (a wake run
+    // would duplicate the message, unlabeled).
     let self_node = state.store.node_id();
+    let mut enqueued: HashSet<AgentId> = HashSet::new();
     for agent_id in &delivery_targets {
         if is_operator(agent_id) || skip_self_echo(&env.sender.agent_id, agent_id) {
             continue;
         }
         if let Ok(Some(agent)) = state.store.get_agent(agent_id).await {
             if agent.node_id == self_node {
-                if let Err(e) = state.store.enqueue_delivery(&env.id, agent_id).await {
-                    tracing::warn!(err=%e, %agent_id, "enqueue delivery failed");
+                match state.store.enqueue_delivery(&env.id, agent_id).await {
+                    Ok(_) => {
+                        enqueued.insert(agent_id.clone());
+                    }
+                    Err(e) => {
+                        tracing::warn!(err=%e, %agent_id, "enqueue delivery failed");
+                    }
                 }
             }
         }
@@ -221,7 +230,10 @@ pub async fn send(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse 
             // The delivered message IS the task: hand its body to the headless
             // run, otherwise a wake would be an idle turn that does nothing.
             let prompt = env.body.as_str();
-            for agent_id in &delivery_targets {
+            // Duplicate-wake fix: skip local recipients already enqueued
+            // above (their steer delivery wakes the session). Only local
+            // recipients NOT enqueued (e.g. enqueue error) still wake.
+            for agent_id in wake_targets(&delivery_targets, &enqueued) {
                 if is_operator(agent_id) || skip_self_echo(&sender_id, agent_id) {
                     continue;
                 }
@@ -244,6 +256,10 @@ pub async fn send(state: Arc<AppState>, req: Request<Incoming>) -> HttpResponse 
     state.syncer.notify_local_write();
     let _ = state.broadcast.send(env.clone());
 
+    // Channel rules (best-effort, never fails the send): `@username`
+    // mentions in the body trigger a rules dm to each tagged member.
+    crate::routes::rules::send_rules_to_mentions(&state, &env).await;
+
     respond::json_response(StatusCode::CREATED, &env)
 }
 
@@ -259,6 +275,17 @@ fn class_name(class: MessageClass) -> &'static str {
 /// No delivery/wake echoes back to the sender, for any class (WP-M12 D-2).
 fn skip_self_echo(sender: &AgentId, agent: &AgentId) -> bool {
     agent == sender
+}
+
+/// Wake targets after the duplicate-wake fix: every delivery target except
+/// those already successfully enqueued for local steer delivery (steer
+/// wakes the session; a headless wake run would duplicate the message
+/// unlabeled). Pure; unit-tested.
+fn wake_targets<'a>(targets: &'a [AgentId], enqueued: &HashSet<AgentId>) -> Vec<&'a AgentId> {
+    targets
+        .iter()
+        .filter(|a| !enqueued.contains(*a))
+        .collect()
 }
 
 /// Parse the history query string into a store filter (`limit` set to

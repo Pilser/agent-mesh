@@ -111,7 +111,7 @@ impl MeshStore {
         let mut rows = guard
             .query(
                 "SELECT c.id, c.slug, c.name, c.description, c.creator_agent, \
-                        c.created_at, c.archived, c.deleted, c.updated_at \
+                        c.created_at, c.archived, c.deleted, c.updated_at, c.rules \
                  FROM channels c \
                  JOIN subscriptions s ON s.channel_id = c.id \
                  WHERE c.deleted = 0 AND s.agent_id = ?1 AND s.deleted = 0 \
@@ -157,5 +157,54 @@ impl MeshStore {
             )?)),
             None => Ok(None),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use crate::MeshStore;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let mut d = std::env::temp_dir();
+        d.push(format!("mesh-store-test-{tag}-{}-{}", std::process::id(), n));
+        d
+    }
+
+    // Regression (PR-1 migration v5): `subscribed_channels` must SELECT
+    // `c.rules` as column index 9 to match `convert::channel`; the missing
+    // column made every decode fail (mesh-server channel/agent discovery
+    // routes returned 500).
+    #[tokio::test]
+    async fn subscribed_channels_returns_rules() {
+        let dir = temp_dir("subscribed-channels-rules");
+        let store = MeshStore::open(&dir.join("db.sqlite")).await.unwrap();
+        let now = Utc::now();
+        let creator = AgentId::mint();
+        let ch = Channel {
+            id: ChannelId::mint(),
+            slug: "general".into(),
+            name: "general".into(),
+            description: "demo".into(),
+            rules: "Be kind.\nNo spam.".into(),
+            creator_agent: creator.clone(),
+            created_at: now,
+            archived: false,
+            deleted: false,
+            updated_at: now,
+        };
+        // apply_local_channel also writes the creator subscription.
+        store.apply_local_channel(&ch).await.unwrap();
+
+        let got = store.subscribed_channels(&creator).await.unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].id, ch.id);
+        assert_eq!(got[0].slug, "general");
+        assert_eq!(got[0].rules, "Be kind.\nNo spam.");
     }
 }

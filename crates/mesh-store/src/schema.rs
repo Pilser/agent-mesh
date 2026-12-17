@@ -74,8 +74,9 @@ CREATE INDEX IF NOT EXISTS idx_deliveries_due ON deliveries(state, next_at);
 /// Unconditional heal batch. Runs on every open and never bumps
 /// `user_version`. Because every statement is `IF NOT EXISTS`, an intact
 /// database is untouched; a database killed between two DDL statements is
-/// completed. `MIGRATION_V2` is intentionally *not* here: its `ALTER TABLE`
-/// is not idempotent and only runs once below version 2.
+/// completed. `MIGRATION_V2`/`MIGRATION_V5` are intentionally *not* here:
+/// their `ALTER TABLE`s are not idempotent and only run once below their
+/// respective versions.
 pub(crate) const HEAL_STMTS: &[&str] = &[MIGRATION_V1];
 
 /// v2 (CR-001): identity aliases. Adds the `username` column to `agents` and
@@ -147,4 +148,13 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS idx_msg_channel ON messages(channel, created_at);
 "#;
 
-pub(crate) const SCHEMA_VERSION: i64 = 4;
+/// v5: channel `rules` (free text, may be empty). `ALTER TABLE` is not
+/// idempotent, so this is intentionally *not* in the heal batch (like v2):
+/// it runs exactly once when `user_version < 5`, and pre-existing channel
+/// rows take the `''` default. `MIGRATION_V1`'s `channels` definition is
+/// left unchanged so a fresh DB still gains the column here, exactly once.
+pub(crate) const MIGRATION_V5: &str = r#"
+ALTER TABLE channels ADD COLUMN rules TEXT NOT NULL DEFAULT '';
+"#;
+
+pub(crate) const SCHEMA_VERSION: i64 = 5;

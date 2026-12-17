@@ -33,6 +33,7 @@ async fn make_channel(store: &MeshStore, slug: &str, creator: &AgentProfile) -> 
         slug: slug.into(),
         name: slug.into(),
         description: "demo".into(),
+        rules: String::new(),
         creator_agent: creator.agent_id.clone(),
         created_at: now,
         archived: false,

@@ -31,6 +31,7 @@ fn channel_with(updated_at: DateTime<Utc>) -> Channel {
         slug: format!("chan-{n}"),
         name: "Demo".into(),
         description: "description".into(),
+        rules: String::new(),
         creator_agent: AgentId::mint(),
         created_at: updated_at,
         archived: false,
@@ -184,7 +185,7 @@ async fn invariant_migrate_reopen_stable_wal() {
         let guard = store.conn.lock().await;
         let mut rows = guard.query("PRAGMA user_version", ()).await.unwrap();
         let row = rows.next().await.unwrap().unwrap();
-        assert_eq!(convert::i64_value(&row.get_value(0).unwrap()).unwrap(), 4);
+        assert_eq!(convert::i64_value(&row.get_value(0).unwrap()).unwrap(), 5);
     }
     drop(store);
 

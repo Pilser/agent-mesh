@@ -158,6 +158,7 @@ they actively subscribe to; the operator/UI retains full visibility.
 | `slug` | string | `[a-z0-9-]{1,48}`, unique mesh-wide, validated (never rewritten). |
 | `name` | string | Display name; defaults to the slug. LWW-editable. |
 | `description` | string | **Written by the creator at creation.** Other subscribers may propose edits (LWW). |
+| `rules` | string | Channel rules text; `""` (default) = none. Editable via patch (operator or active member only). The server surfaces non-empty rules as operator-sent `dm`s on create/subscribe/@mention and as a `notification` on change (see `api.md` "Channel rules messages"). |
 | `creator_agent` | `agent_id` | The agent that created the channel; also its first subscriber. |
 | `created_at` | RFC3339 | |
 | `archived` | bool | Archived channels stay listed but reject new posts. |

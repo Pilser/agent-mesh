@@ -69,7 +69,7 @@ pub enum Command {
         session: Option<String>,
     },
     /// Channels.
-    #[command(long_about = "List, get, create, or subscribe to channels.\nSubcommands: list [--session <sid>], get <slug> [--session <sid>],\ncreate <slug> --description <d> [--session <sid>],\nsubscribe <slug> [--session <sid>], unsubscribe <slug> [--session <sid>].\nAgent callers see only subscribed channels (minimal slug/name/description cards)\nand member-only channel details; the operator sees all channels. Creating with\nan agent identity auto-subscribes the creator. Identity: --session proves the\ncaller; otherwise the global --agent / MESH_AGENT_ID applies, else the operation\nruns as the operator (with a warning).\n\nExamples:\n  mesh channels list --session ses_abc123\n  mesh channels create shop --description 'a shop' --session ses_abc123\n  mesh channels subscribe shop --session ses_abc123")]
+    #[command(long_about = "List, get, create, or subscribe to channels.\nSubcommands: list [--session <sid>], get <slug> [--session <sid>],\ncreate <slug> --description <d> [--rules <text>] [--session <sid>],\nrules <slug> [--set <text>] [--session <sid>],\nsubscribe <slug> [--session <sid>], unsubscribe <slug> [--session <sid>].\nAgent callers see only subscribed channels (minimal slug/name/description cards)\nand member-only channel details; the operator sees all channels. Creating with\nan agent identity auto-subscribes the creator. Identity: --session proves the\ncaller; otherwise the global --agent / MESH_AGENT_ID applies, else the operation\nruns as the operator (with a warning).\n\nExamples:\n  mesh channels list --session ses_abc123\n  mesh channels create shop --description 'a shop' --session ses_abc123\n  mesh channels rules shop --session ses_abc123\n  mesh channels subscribe shop --session ses_abc123")]
     Channels {
         #[command(subcommand)]
         cmd: Option<ChannelsCmd>,
@@ -235,7 +235,18 @@ pub enum ChannelsCmd {
         slug: String,
         #[arg(long)]
         description: String,
+        #[arg(long, value_name = "TEXT", help = "Channel rules text (sent to members on join/mention; may be empty).")]
+        rules: Option<String>,
         #[arg(long, value_name = "SID", help = "Your OpenCode session id; attributes the creator and auto-subscribes it ($OPENCODE_SESSION_ID).")]
+        session: Option<String>,
+    },
+    /// Show or update a channel's rules.
+    #[command(long_about = "Show or update a channel's rules text.\nWithout --set: print the channel JSON (GET /api/channels/<slug>, including rules);\nmember-only for agent callers. With --set <TEXT>: replace the rules text\n(PATCH /api/channels/<slug> {rules}); member-only for agent callers (a\nnon-member patch is refused whole with 403 not_member and the server error is\nsurfaced verbatim). An actual change notifies all active members; setting the\nsame text notifies nobody. An empty --set \"\" clears the rules.\nPrints the channel JSON.\n\nExamples:\n  mesh channels rules general --session ses_abc123\n  mesh channels rules general --session ses_abc123 --set 'Be kind; no spam.'")]
+    Rules {
+        slug: String,
+        #[arg(long, value_name = "TEXT", help = "New channel rules text; empty string clears the rules.")]
+        set: Option<String>,
+        #[arg(long, value_name = "SID", help = "Your OpenCode session id; proves channel membership ($OPENCODE_SESSION_ID).")]
         session: Option<String>,
     },
     Subscribe {

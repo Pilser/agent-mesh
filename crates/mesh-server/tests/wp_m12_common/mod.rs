@@ -57,12 +57,22 @@ pub async fn agent(store: &MeshStore, username: &str, node: &NodeId) -> AgentPro
 }
 
 pub async fn channel(store: &MeshStore, slug: &str, creator: &AgentId) -> Channel {
+    channel_with_rules(store, slug, creator, "").await
+}
+
+pub async fn channel_with_rules(
+    store: &MeshStore,
+    slug: &str,
+    creator: &AgentId,
+    rules: &str,
+) -> Channel {
     let now = Utc::now();
     let ch = Channel {
         id: ChannelId::mint(),
         slug: slug.to_owned(),
         name: slug.to_owned(),
         description: format!("{slug} channel"),
+        rules: rules.to_owned(),
         creator_agent: creator.clone(),
         created_at: now,
         archived: false,

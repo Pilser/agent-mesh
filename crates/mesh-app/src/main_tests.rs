@@ -156,12 +156,78 @@ fn read_commands_accept_session() {
     ])
     .unwrap();
     match create.cmd {
-        Command::Channels { cmd: Some(crate::args::ChannelsCmd::Create { slug, session, .. }) } => {
+        Command::Channels { cmd: Some(crate::args::ChannelsCmd::Create { slug, rules, session, .. }) } => {
             assert_eq!(slug, "shop");
+            assert!(rules.is_none());
             assert_eq!(session.as_deref(), Some("ses_abc"));
         }
         other => panic!("expected channels create, got {other:?}"),
     }
+    let create_rules = Cli::try_parse_from([
+        "mesh",
+        "channels",
+        "create",
+        "shop",
+        "--description",
+        "a shop",
+        "--rules",
+        "Be kind.",
+        "--session",
+        "ses_abc",
+    ])
+    .unwrap();
+    match create_rules.cmd {
+        Command::Channels { cmd: Some(crate::args::ChannelsCmd::Create { rules, .. }) } => {
+            assert_eq!(rules.as_deref(), Some("Be kind."));
+        }
+        other => panic!("expected channels create --rules, got {other:?}"),
+    }
+}
+
+// channel-rules: `channels rules <slug>` shows rules (no --set);
+// `--set <text>` updates them (empty clears); the slug is required.
+#[test]
+fn cli_parses_channels_rules_show_and_set() {
+    let show = Cli::try_parse_from([
+        "mesh", "channels", "rules", "general", "--session", "ses_abc",
+    ])
+    .unwrap();
+    match show.cmd {
+        Command::Channels { cmd: Some(crate::args::ChannelsCmd::Rules { slug, set, session }) } => {
+            assert_eq!(slug, "general");
+            assert!(set.is_none());
+            assert_eq!(session.as_deref(), Some("ses_abc"));
+        }
+        other => panic!("expected channels rules show, got {other:?}"),
+    }
+    let set = Cli::try_parse_from([
+        "mesh",
+        "channels",
+        "rules",
+        "general",
+        "--session",
+        "ses_abc",
+        "--set",
+        "Be kind; no spam.",
+    ])
+    .unwrap();
+    match set.cmd {
+        Command::Channels { cmd: Some(crate::args::ChannelsCmd::Rules { slug, set, session }) } => {
+            assert_eq!(slug, "general");
+            assert_eq!(set.as_deref(), Some("Be kind; no spam."));
+            assert_eq!(session.as_deref(), Some("ses_abc"));
+        }
+        other => panic!("expected channels rules set, got {other:?}"),
+    }
+    let clear = Cli::try_parse_from(["mesh", "channels", "rules", "general", "--set", ""]).unwrap();
+    match clear.cmd {
+        Command::Channels { cmd: Some(crate::args::ChannelsCmd::Rules { set, .. }) } => {
+            assert_eq!(set.as_deref(), Some(""));
+        }
+        other => panic!("expected channels rules clear, got {other:?}"),
+    }
+    assert!(Cli::try_parse_from(["mesh", "channels", "rules"]).is_err());
+    assert!(Cli::try_parse_from(["mesh", "channels", "rules", "--set", "x"]).is_err());
 }
 
 #[test]

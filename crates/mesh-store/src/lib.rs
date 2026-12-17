@@ -18,6 +18,8 @@ pub use repo::identity::{ResolvedAgent, ResolvedAgentKind};
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_channel_rules;
+#[cfg(test)]
 mod tests_derivation;
 #[cfg(test)]
 mod tests_legacy_ops;

@@ -144,22 +144,62 @@ pub async fn channels_get(
     print_json(&v)
 }
 
+/// Build the `POST /api/channels` body. `rules` is included only when
+/// present (an explicit empty string is sent, matching server `Some("")`).
+pub fn channels_create_body(slug: &str, description: &str, rules: Option<&str>) -> Value {
+    let mut body = json!({ "slug": slug, "description": description });
+    if let Some(r) = rules {
+        body["rules"] = json!(r);
+    }
+    body
+}
+
 /// Create a channel. With an agent identity (session/--agent) the server
-/// attributes `creator_agent` and auto-subscribes the creator.
+/// attributes `creator_agent` and auto-subscribes the creator; `--rules`, when
+/// given, is sent by DM to the creator and later joiners/mentioned members.
 pub async fn channels_create(
     client: &ApiClient,
     slug: &str,
     description: &str,
+    rules: Option<&str>,
     session: Option<&str>,
 ) -> Result<(), CliError> {
     let scoped = scoped_session(client, session, Some("creating a channel")).await?;
     let acting = scoped.as_ref().unwrap_or(client);
     let v = acting
-        .post(
-            "/api/channels",
-            json!({ "slug": slug, "description": description }),
-        )
+        .post("/api/channels", channels_create_body(slug, description, rules))
         .await?;
+    print_json(&v)
+}
+
+/// Build the `PATCH /api/channels/<slug>` body for a rules change. An empty
+/// string clears the rules server-side (`Some("")`).
+pub fn channels_rules_patch_body(rules: &str) -> Value {
+    json!({ "rules": rules })
+}
+
+/// Show (no `--set`) or update (`--set <text>`) a channel's rules. Show is the
+/// member-only `GET /api/channels/<slug>` (full channel JSON incl. rules);
+/// set is `PATCH` with `{rules}` — non-member agents get the server's 403
+/// refusal verbatim via `CliError`, and an actual change notifies members.
+pub async fn channels_rules(
+    client: &ApiClient,
+    slug: &str,
+    set: Option<&str>,
+    session: Option<&str>,
+) -> Result<(), CliError> {
+    let gerund = if set.is_some() {
+        "updating channel rules"
+    } else {
+        "reading channel rules"
+    };
+    let scoped = scoped_session(client, session, Some(gerund)).await?;
+    let acting = scoped.as_ref().unwrap_or(client);
+    let path = format!("/api/channels/{slug}");
+    let v = match set {
+        Some(rules) => acting.patch(&path, channels_rules_patch_body(rules)).await?,
+        None => acting.get(&path).await?,
+    };
     print_json(&v)
 }
 

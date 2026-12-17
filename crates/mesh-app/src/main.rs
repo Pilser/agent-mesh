@@ -122,9 +122,20 @@ async fn main() -> Result<(), AppError> {
                 ChannelsCmd::Create {
                     slug,
                     description,
+                    rules,
                     session,
                 } => {
-                    cli::channels_create(&c, &slug, &description, session.as_deref())
+                    cli::channels_create(
+                        &c,
+                        &slug,
+                        &description,
+                        rules.as_deref(),
+                        session.as_deref(),
+                    )
+                    .await?
+                }
+                ChannelsCmd::Rules { slug, set, session } => {
+                    cli::channels_rules(&c, &slug, set.as_deref(), session.as_deref())
                         .await?
                 }
                 ChannelsCmd::Subscribe { slug, session } => {

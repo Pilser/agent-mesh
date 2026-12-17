@@ -80,6 +80,17 @@ Internal audit messages (spawn, bootstrap failure, interrupt) are channel-scoped
 shared channel exists the audit is skipped and logged rather than emitted as a
 global notification (WP-M12).
 
+Channel-rules messages (PR-2) are likewise ordinary messages: the rules text is
+sent as an operator-sender `dm` (`payload.event == "channel_rules"`) on
+create/subscribe/@mention, and a rules change is announced as a `notification`
+(`payload.event == "channel_rules_updated"`) to the channel's other active
+members. Both follow the normal routing above — local recipients get a steer
+delivery intent (there is no queue; `delivery` is always `steer` as below),
+remote recipients' nodes derive their intent on sync apply. A local recipient
+already enqueued for steer delivery is not also headless-woken by the send
+route's wake hook (steer delivery wakes the session; a duplicate headless run
+would repeat the message unlabeled).
+
 Every delivered prompt uses `delivery: "steer"` — there is no hidden queue. The `silent` flag remains
 envelope metadata only and no longer changes the wire delivery mode; the old D-4 mapping
 (`silent:true → queue`) is superseded.

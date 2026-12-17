@@ -52,6 +52,7 @@ pub fn channel(slug: &str, creator: &AgentId, _node: &NodeId) -> Channel {
         slug: slug.to_owned(),
         name: slug.to_owned(),
         description: "d".to_owned(),
+        rules: String::new(),
         creator_agent: creator.clone(),
         created_at: now,
         archived: false,

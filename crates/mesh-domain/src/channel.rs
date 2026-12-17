@@ -12,6 +12,8 @@ pub struct Channel {
     pub slug: String,
     pub name: String,
     pub description: String,
+    #[serde(default)]
+    pub rules: String,
     pub creator_agent: AgentId,
     pub created_at: DateTime<Utc>,
     pub archived: bool,

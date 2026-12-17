@@ -13,8 +13,8 @@ use crate::{convert, StoreError};
 
 pub(crate) const CHANNEL_UPSERT: &str = r#"
 INSERT INTO channels (id, slug, name, description, creator_agent, created_at,
-                      archived, deleted, updated_at, updated_by)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                      archived, deleted, updated_at, updated_by, rules)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
 ON CONFLICT(id) DO UPDATE SET
   slug = excluded.slug,
   name = excluded.name,
@@ -24,13 +24,14 @@ ON CONFLICT(id) DO UPDATE SET
   archived = excluded.archived,
   deleted = excluded.deleted,
   updated_at = excluded.updated_at,
-  updated_by = excluded.updated_by
+  updated_by = excluded.updated_by,
+  rules = excluded.rules
 WHERE channels.updated_at < excluded.updated_at
    OR (channels.updated_at = excluded.updated_at AND channels.updated_by < excluded.updated_by)
 "#;
 
 const CHANNEL_SELECT: &str = r#"
-SELECT id, slug, name, description, creator_agent, created_at, archived, deleted, updated_at
+SELECT id, slug, name, description, creator_agent, created_at, archived, deleted, updated_at, rules
 FROM channels
 "#;
 
@@ -46,6 +47,7 @@ pub(crate) fn channel_params(c: &Channel, node_id: &str) -> Vec<Value> {
         convert::boolean(c.deleted),
         convert::ts(c.updated_at),
         convert::txt(node_id),
+        convert::txt(&c.rules),
     ]
 }
 

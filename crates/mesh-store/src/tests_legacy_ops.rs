@@ -99,6 +99,7 @@ async fn invariant_v6_legacy_channel_message_op_skipped_then_valid_applies() {
         slug: "general".into(),
         name: "General".into(),
         description: "demo".into(),
+        rules: String::new(),
         creator_agent: local.agent_id.clone(),
         created_at: now,
         archived: false,

@@ -182,6 +182,7 @@ pub(crate) fn channel(row: &Row) -> Result<Channel, StoreError> {
         slug: text(&row.get_value(1).map_err(StoreError::db)?)?,
         name: text(&row.get_value(2).map_err(StoreError::db)?)?,
         description: text(&row.get_value(3).map_err(StoreError::db)?)?,
+        rules: text(&row.get_value(9).map_err(StoreError::db)?)?,
         creator_agent: agent_id(&row.get_value(4).map_err(StoreError::db)?)?,
         created_at: dt(&row.get_value(5).map_err(StoreError::db)?)?,
         archived: bool_value(&row.get_value(6).map_err(StoreError::db)?)?,

@@ -91,15 +91,6 @@ pub(super) async fn execute_spawn(
             "spawn not permitted for this creator".to_owned(),
         );
     }
-    // Slot-full mirrors the wake route's started:false shape (200), so callers
-    // can distinguish "busy" from a refusal without creating anything.
-    if !state.wake.spawn_slot_available() {
-        return respond::json_response(
-            StatusCode::OK,
-            &serde_json::json!({ "started": false, "reason": "spawn max concurrent" }),
-        );
-    }
-
     // Validate channel + directory BEFORE any session exists (SP-1).
     let channel_obj: Option<Channel> = match &body.channel {
         Some(slug) => match state.store.channel_by_slug(slug).await {

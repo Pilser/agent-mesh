@@ -180,7 +180,7 @@ fn validate_directory(s: &str) -> Result<PathBuf, String> {
 }
 
 /// A-4: empty/whitespace-only `name` or `task` is refused before anything
-/// is created (before the slot check and session creation in execute_spawn).
+/// is created (before session creation in execute_spawn).
 fn validate_spawn_fields(name: &str, task: &str) -> Result<(), String> {
     if name.trim().is_empty() {
         return Err("name must not be empty".to_owned());

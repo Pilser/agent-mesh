@@ -5,14 +5,12 @@
 //! touches the store, so routes resolve profiles and pass them in.
 //!
 //! Invariants enforced here: W-1 (sender+class policy before any run),
-//! W-2 (run executes in the target's directory via `current_dir`), W-3 (at
-//! most `wake_max_concurrent` simultaneous runs; excess is `Skipped`).
+//! W-2 (run executes in the target's directory via `current_dir`). There is
+//! no numeric concurrency cap or per-target cooldown.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 use mesh_domain::{AgentId, AgentProfile};
 use mesh_opencode::{DeliveryClient, DeliveryTarget, Outcome};
@@ -35,10 +33,6 @@ pub struct WakeManager {
     /// Client used for interrupts (separate instance; `DeliveryClient` is not
     /// `Clone`, and this manager is independent of `AppState.client`).
     client: DeliveryClient,
-    /// Live wakes on this node (W-3 gate).
-    active: Arc<AtomicUsize>,
-    /// Last start time per target (cooldown gate).
-    last_run: Mutex<HashMap<AgentId, Instant>>,
 }
 
 impl WakeManager {
@@ -46,14 +40,11 @@ impl WakeManager {
         Self {
             cfg,
             client: DeliveryClient::new(),
-            active: Arc::new(AtomicUsize::new(0)),
-            last_run: Mutex::new(HashMap::new()),
         }
     }
 
     /// Try to start a wake for `target`, requested by `requested_by`. Policy
-    /// gating first (W-1/W-3/cooldown), then increment counters and spawn the
-    /// detached run (W-2).
+    /// gating first (W-1), then spawn the detached run (W-2).
     pub fn try_start(&self, target: &AgentProfile, requested_by: &AgentId) -> WakeDecision {
         self.try_start_with(target, requested_by, None)
     }
@@ -68,10 +59,6 @@ impl WakeManager {
         match self.decide(target, requested_by) {
             WakeDecision::Started => {
                 let dir = run_directory(target).expect("decide ensured a directory");
-                self.active.fetch_add(1, Ordering::SeqCst);
-                if let Ok(mut m) = self.last_run.lock() {
-                    m.insert(target.agent_id.clone(), Instant::now());
-                }
                 self.spawn_run(target, &dir, prompt);
                 WakeDecision::Started
             }
@@ -79,31 +66,19 @@ impl WakeManager {
         }
     }
 
-    /// WP-M10 (SP-2): whether a spawn bootstrap run may start, by the spawn
-    /// cap alone. The caller checks this *before* creating a session; the
-    /// wake gates (enabled/cooldown/class) do not apply to spawn.
-    pub fn spawn_slot_available(&self) -> bool {
-        self.active.load(Ordering::SeqCst) < self.cfg.spawn_max_concurrent
-    }
-
     /// WP-M10: start the bootstrap run for a freshly spawned agent. Like the
-    /// `Started` arm of [`try_start_with`] (count, last-run, spawn) but
-    /// without the wake enabled/max/cooldown gates — spawn policy and the
-    /// slot check are the caller's job (`spawn_slot_available`).
+    /// `Started` arm of [`try_start_with`] but without the wake enabled gate
+    /// — spawn policy is the caller's job.
     pub fn start_prompt(&self, target: &AgentProfile, prompt: &str) -> WakeDecision {
         let Some(dir) = run_directory(target) else {
             return WakeDecision::Skipped("no directory");
         };
-        self.active.fetch_add(1, Ordering::SeqCst);
-        if let Ok(mut m) = self.last_run.lock() {
-            m.insert(target.agent_id.clone(), Instant::now());
-        }
         self.spawn_run(target, &dir, Some(prompt));
         WakeDecision::Started
     }
 
     /// The pure decision function — unit-tested, no side effects.
-    fn decide(&self, target: &AgentProfile, requested_by: &AgentId) -> WakeDecision {
+    fn decide(&self, target: &AgentProfile, _requested_by: &AgentId) -> WakeDecision {
         if !self.cfg.wake_enabled {
             return WakeDecision::Skipped("wake disabled");
         }
@@ -112,17 +87,6 @@ impl WakeManager {
         // not re-check and reject a legitimate session-id/username entry.
         if run_directory(target).is_none() {
             return WakeDecision::Skipped("no directory");
-        }
-        if self.active.load(Ordering::SeqCst) >= self.cfg.wake_max_concurrent {
-            return WakeDecision::Skipped("max concurrent");
-        }
-        if let Ok(m) = self.last_run.lock() {
-            if let Some(last) = m.get(&target.agent_id) {
-                let cool = Duration::from_secs(self.cfg.wake_cooldown);
-                if last.elapsed() < cool {
-                    return WakeDecision::Skipped("cooldown");
-                }
-            }
         }
         WakeDecision::Started
     }
@@ -159,12 +123,11 @@ impl WakeManager {
     }
 
     /// Spawn `opencode run --auto -s <session>` in the target's directory with
-    /// plain output discarded. Releases the W-3 slot on exit.
+    /// plain output discarded.
     fn spawn_run(&self, agent: &AgentProfile, dir: &str, prompt: Option<&str>) {
         let session_id = agent.session_id.clone();
         let dir = dir.to_owned();
         let prompt = prompt.map(str::to_owned);
-        let active = Arc::clone(&self.active);
         let home = std::env::var("HOME").ok();
         let bin = resolve_opencode_bin(&self.cfg.opencode_bin, home.as_deref(), is_executable_file);
         tracing::debug!(bin = %bin, session = %session_id, "spawning headless opencode run");
@@ -178,7 +141,6 @@ impl WakeManager {
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
             let _ = cmd.status().await;
-            active.fetch_sub(1, Ordering::SeqCst);
         });
     }
 
@@ -285,13 +247,10 @@ mod tests {
             wake_enabled: true,
             wake_only_from: vec!["agent_ok".into()],
             wake_classes: vec!["dm".into()],
-            wake_max_concurrent: 10,
-            wake_cooldown: 0,
             interrupt_only_from: vec![],
             interrupt_require_reason: false,
             spawn_enabled: false,
             spawn_only_from: vec![],
-            spawn_max_concurrent: 2,
         }
     }
 
@@ -369,36 +328,17 @@ mod tests {
         );
     }
 
-    // invariant: W-3 — at most `max_concurrent` wakes; excess is Skipped.
+    // No numeric cap: repeated wakes of the same target are all Started.
     #[test]
-    fn w3_max_concurrent_rejects_extra_wakes() {
-        let mut c = cfg();
-        c.wake_max_concurrent = 0;
-        let m = WakeManager::new(c);
-        assert_eq!(
-            m.decide(&agent("/proj/t", ""), &AgentId::new("agent_ok")),
-            WakeDecision::Skipped("max concurrent")
-        );
-    }
-
-    #[test]
-    fn cooldown_blocks_repeated_wake() {
-        let mut c = cfg();
-        c.wake_cooldown = 60;
-        let m = WakeManager::new(c);
+    fn repeated_wake_has_no_cap_or_cooldown() {
+        let m = WakeManager::new(cfg());
         let t = agent("/proj/t", "");
-        assert_eq!(
-            m.decide(&t, &AgentId::new("agent_ok")),
-            WakeDecision::Started
-        );
-        m.last_run
-            .lock()
-            .unwrap()
-            .insert(t.agent_id.clone(), Instant::now());
-        assert_eq!(
-            m.decide(&t, &AgentId::new("agent_ok")),
-            WakeDecision::Skipped("cooldown")
-        );
+        for _ in 0..5 {
+            assert_eq!(
+                m.decide(&t, &AgentId::new("agent_ok")),
+                WakeDecision::Started
+            );
+        }
     }
 
     // Binary resolution: explicit cfg wins over the home candidate, even

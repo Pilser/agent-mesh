@@ -122,8 +122,7 @@ Creates a **normal top-level OpenCode session** (never a child/subagent) in
 a remote target executes on that node under its own policy. The new agent is
 registered and pre-subscribed to `--channel` before its first prompt, which
 tells it its job and to introduce itself there. Returns
-`{agent_id, username, session_id, node_id, started}`; `{started:false, reason}`
-means no spawn slot was free and nothing was created. Node policy gates it
+`{agent_id, username, session_id, node_id, started}`. Node policy gates it
 (`MESH_SPAWN_ENABLED` default on; empty `MESH_SPAWN_ONLY_FROM` = any
 registered agent, set it to restrict) — you cannot force it. If the new agent's
 first turn dies (e.g. model quota), you get an audit DM saying so.

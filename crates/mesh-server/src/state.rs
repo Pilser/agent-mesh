@@ -53,10 +53,6 @@ pub struct ServerConfig {
     pub wake_only_from: Vec<String>,
     /// Message classes that auto-wake on delivery (e.g. `["dm"]`).
     pub wake_classes: Vec<String>,
-    /// Maximum simultaneous wakes on this node (W-3).
-    pub wake_max_concurrent: usize,
-    /// Per-target cooldown between wakes, in seconds.
-    pub wake_cooldown: u64,
     /// Interrupt allow-list of agent ids/usernames; `[]` = nobody (the
     /// operator/UI always may).
     pub interrupt_only_from: Vec<String>,
@@ -69,8 +65,6 @@ pub struct ServerConfig {
     /// Creator allow-list (agent_id/session/username); `[]` = any identified
     /// creator.
     pub spawn_only_from: Vec<String>,
-    /// Max simultaneous spawn bootstrap runs sharing the wake runner (SP-2).
-    pub spawn_max_concurrent: usize,
 }
 
 /// Package version surfaced by `/api/health` and `/peer/hello`.

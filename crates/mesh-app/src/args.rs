@@ -93,7 +93,7 @@ pub enum Command {
         silent: bool,
     },
     /// Start a headless run in a target session (node-policy-gated).
-    #[command(long_about = "Request the mesh to start a headless run in the target session.\nNode policy decides whether the wake is allowed (MESH_WAKE_ENABLED, allow-list,\nclasses, max_concurrent, cooldown); this only requests it. The target is a\nusername or session id. --from-session <sid> proves the caller.\nPrints {started, reason}.\n\nExample:\n  mesh wake ses_target --from-session ses_src --class dm")]
+    #[command(long_about = "Request the mesh to start a headless run in the target session.\nNode policy decides whether the wake is allowed (MESH_WAKE_ENABLED, allow-list,\nclasses); this only requests it. The target is a\nusername or session id. --from-session <sid> proves the caller.\nPrints {started, reason}.\n\nExample:\n  mesh wake ses_target --from-session ses_src --class dm")]
     Wake {
         /// Target: username or session id.
         target: String,

@@ -41,15 +41,12 @@ pub struct MeshConfig {
     pub wake_enabled: bool,
     pub wake_only_from: Vec<String>,
     pub wake_classes: Vec<String>,
-    pub wake_max_concurrent: u32,
-    pub wake_cooldown: Duration,
     // Interrupt policy (CR-002 B).
     pub interrupt_only_from: Vec<String>,
     pub interrupt_require_reason: bool,
     // Spawn policy (WP-M10, SP-2): node-policy, default on.
     pub spawn_enabled: bool,
     pub spawn_only_from: Vec<String>,
-    pub spawn_max_concurrent: u32,
     // Skill sync (WP-M11): automatic serve-boot check, default on.
     pub skill_sync_enabled: bool,
 }
@@ -117,21 +114,12 @@ pub fn load() -> Result<MeshConfig, ConfigError> {
     let wake_enabled = bool_env("MESH_WAKE_ENABLED", true)?;
     let wake_only_from = list_env("MESH_WAKE_ONLY_FROM", Vec::new());
     let wake_classes = list_env("MESH_WAKE_CLASSES", vec!["dm".to_string()]);
-    let wake_max_concurrent = env("MESH_WAKE_MAX_CONCURRENT")
-        .map(|v| parse_num(&v, "MESH_WAKE_MAX_CONCURRENT"))
-        .transpose()?
-        .unwrap_or(2);
-    let wake_cooldown = duration_env("MESH_WAKE_COOLDOWN", Duration::from_secs(30))?;
     // CR-002 B: interrupt policy.
     let interrupt_only_from = list_env("MESH_INTERRUPT_ONLY_FROM", Vec::new());
     let interrupt_require_reason = bool_env("MESH_INTERRUPT_REQUIRE_REASON", false)?;
     // WP-M10: spawn policy (SP-2), parsed like the wake ones.
     let spawn_enabled = bool_env("MESH_SPAWN_ENABLED", true)?;
     let spawn_only_from = list_env("MESH_SPAWN_ONLY_FROM", Vec::new());
-    let spawn_max_concurrent = env("MESH_SPAWN_MAX_CONCURRENT")
-        .map(|v| parse_num(&v, "MESH_SPAWN_MAX_CONCURRENT"))
-        .transpose()?
-        .unwrap_or(2);
     // WP-M11: skill sync opt-out. Not a strict bool: only `off`
     // (case-insensitive) disables; anything else (incl. unset) is on.
     let skill_sync_enabled = skill_sync_enabled(env("MESH_SKILL_SYNC"));
@@ -157,13 +145,10 @@ pub fn load() -> Result<MeshConfig, ConfigError> {
         wake_enabled,
         wake_only_from,
         wake_classes,
-        wake_max_concurrent,
-        wake_cooldown,
         interrupt_only_from,
         interrupt_require_reason,
         spawn_enabled,
         spawn_only_from,
-        spawn_max_concurrent,
         skill_sync_enabled,
     })
 }

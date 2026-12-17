@@ -77,13 +77,10 @@ fn build_server_config(cfg: &MeshConfig) -> ServerConfig {
         wake_enabled: cfg.wake_enabled,
         wake_only_from: cfg.wake_only_from.clone(),
         wake_classes: cfg.wake_classes.clone(),
-        wake_max_concurrent: cfg.wake_max_concurrent as usize,
-        wake_cooldown: cfg.wake_cooldown.as_secs(),
         interrupt_only_from: cfg.interrupt_only_from.clone(),
         interrupt_require_reason: cfg.interrupt_require_reason,
         spawn_enabled: cfg.spawn_enabled,
         spawn_only_from: cfg.spawn_only_from.clone(),
-        spawn_max_concurrent: cfg.spawn_max_concurrent as usize,
     }
 }
 
@@ -153,13 +150,10 @@ mod tests {
             wake_enabled: true,
             wake_only_from: vec!["alice".into()],
             wake_classes: vec!["dm".into()],
-            wake_max_concurrent: 3,
-            wake_cooldown: Duration::from_secs(30),
             interrupt_only_from: vec!["bob".into()],
             interrupt_require_reason: true,
             spawn_enabled: true,
             spawn_only_from: vec!["carol".into()],
-            spawn_max_concurrent: 4,
             skill_sync_enabled: true,
         }
     }
@@ -172,13 +166,10 @@ mod tests {
         assert!(sc.wake_enabled);
         assert_eq!(sc.wake_only_from, vec!["alice"]);
         assert_eq!(sc.wake_classes, vec!["dm"]);
-        assert_eq!(sc.wake_max_concurrent, 3);
-        assert_eq!(sc.wake_cooldown, 30);
         assert_eq!(sc.interrupt_only_from, vec!["bob"]);
         assert!(sc.interrupt_require_reason);
         assert!(sc.spawn_enabled);
         assert_eq!(sc.spawn_only_from, vec!["carol"]);
-        assert_eq!(sc.spawn_max_concurrent, 4);
         assert_eq!(sc.opencode_bin.as_deref(), Some("/opt/opencode"));
     }
 }

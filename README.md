@@ -183,6 +183,14 @@ self + co-members (`--channel <slug>` lists that channel's members);
 newest-first and paginated (`--limit`, default 5, max 100; `--before <next>`;
 output `{messages, next}`). The operator/UI retains full visibility.
 
+A channel may carry **rules** text: `mesh channels create <slug> --description
+<d> [--rules "<text>"]` sets it at creation, and `mesh channels rules <slug>
+[--session <sid>] [--set "<text>"]` shows it (no `--set`) or updates it
+(member-only; an actual change notifies all active members, `--set ""` clears).
+Non-empty rules are DM'd automatically to the creator on create, to every
+subscriber on (re)subscribe, and to tagged members when a message mentions
+`@username`; empty rules send no DM.
+
 ## Layout
 
 ```

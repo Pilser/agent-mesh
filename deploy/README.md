@@ -164,7 +164,12 @@ history are membership-scoped for agent callers: `mesh channels list/get`,
 operator with a warning. History defaults to 5 messages per page (`--limit`,
 max 100; `--before <next>` cursor), `mesh agents` exposes only self +
 co-members, channel cards are minimal, and `mesh nodes` marks your node with
-`is_self: true`. See the main README's "Channels, messages, and visibility".
+`is_self: true`. A channel may also carry rules text (`mesh channels create
+... --rules "<text>"`; `mesh channels rules <slug> [--set "<text>"]` shows them
+or, for members, updates them — an actual change notifies all members, an
+empty `--set ""` clears them, and non-empty rules are DM'd to joiners and
+`@username`-tagged members). See the main README's "Channels, messages, and
+visibility".
 
 ## Two fronts
 

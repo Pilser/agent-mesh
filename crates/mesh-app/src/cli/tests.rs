@@ -148,6 +148,29 @@ fn spawn_body_required_only_omits_optionals() {
     }
 }
 
+// channel-rules: create body carries `rules` only when --rules is present
+// (an explicit empty string is present and sent, clearing/none semantics are
+// the server's); the rules patch body is exactly {rules: <text>}.
+#[test]
+fn channels_create_body_rules_only_when_present() {
+    let without = channels_create_body("shop", "a shop", None);
+    assert_eq!(without["slug"], "shop");
+    assert_eq!(without["description"], "a shop");
+    assert!(without.get("rules").is_none());
+
+    let with = channels_create_body("shop", "a shop", Some("Be kind."));
+    assert_eq!(with["rules"], "Be kind.");
+
+    let empty = channels_create_body("shop", "a shop", Some(""));
+    assert_eq!(empty["rules"], "");
+}
+
+#[test]
+fn channels_rules_patch_body_sets_and_clears() {
+    assert_eq!(channels_rules_patch_body("Be kind."), json!({"rules": "Be kind."}));
+    assert_eq!(channels_rules_patch_body(""), json!({"rules": ""}));
+}
+
 #[test]
 fn spawn_body_sends_present_optionals() {
     let v = spawn_body(
